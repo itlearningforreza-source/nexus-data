@@ -112,3 +112,29 @@ export const CHART_TYPES = Object.keys(CHART_TYPE_LABELS);
 export function truncate(s: string, n = 40): string {
   return s.length > n ? s.slice(0, n - 1) + '…' : s;
 }
+
+export function colToA1(col: number): string {
+  let result = '';
+  while (col >= 0) {
+    result = String.fromCharCode(65 + (col % 26)) + result;
+    col = Math.floor(col / 26) - 1;
+  }
+  return result;
+}
+
+export function parseCoord(a1: string): [number, number] {
+  const match = a1.match(/^([A-Z]+)(d+)$/);
+  if (!match) return [0, 0];
+  let col = 0;
+  for (const ch of match[1]) {
+    col = col * 26 + (ch.charCodeAt(0) - 64);
+  }
+  col -= 1;
+  const row = parseInt(match[2], 10) - 1;
+  return [col, row];
+}
+
+export function parseA1(a1: string): { col: number; row: number } {
+  const [col, row] = parseCoord(a1);
+  return { col, row };
+}

@@ -23,6 +23,10 @@ engine = create_engine(
     settings.DATABASE_URL,
     connect_args={"check_same_thread": False} if settings.is_sqlite else {},
     pool_pre_ping=True,
+    pool_size=10,
+    max_overflow=20,
+    pool_timeout=30,
+    pool_recycle=3600,
 )
 
 if settings.is_sqlite:
@@ -54,6 +58,8 @@ def db_session():
 
 def init_db() -> None:
     from app import models  # noqa: F401  (register models)
-
-    Base.metadata.create_all(bind=engine)
+    
+    # In production, use Alembic migrations instead of create_all
+    if settings.ENV != "production":
+        Base.metadata.create_all(bind=engine)
     settings.ensure_dirs()

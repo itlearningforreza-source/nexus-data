@@ -2,9 +2,13 @@ from __future__ import annotations
 
 import os
 import secrets
+import logging
+import warnings
 from pathlib import Path
 from functools import lru_cache
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+logger = logging.getLogger("nexus.config")
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -27,11 +31,25 @@ class Settings(BaseSettings):
 
     # Default to PostgreSQL for Docker, fallback to SQLite for local dev
     DATABASE_URL: str = os.getenv("DATABASE_URL", f"sqlite:///{BASE_DIR / 'nexus.db'}")
-    # SECURITY: No default secrets - generate secure random if not provided
-    SECRET_KEY: str = os.getenv("SECRET_KEY", _generate_secret(48))
-    JWT_SECRET: str = os.getenv("JWT_SECRET", _generate_secret(48))
+    
+    # SECURITY: No default secrets in production - must be explicitly set
+    SECRET_KEY: str = os.getenv("SECRET_KEY", "")
+    JWT_SECRET: str = os.getenv("JWT_SECRET", "")
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7
+
+    # Cookie settings (HttpOnly auth cookie + CSRF cookie)
+    COOKIE_NAME: str = os.getenv("COOKIE_NAME", "nexus_token")
+    CSRF_COOKIE_NAME: str = os.getenv("CSRF_COOKIE_NAME", "nexus_csrf")
+    COOKIE_SECURE: bool = os.getenv("COOKIE_SECURE", "false").lower() == "true"
+    COOKIE_SAMESITE: str = os.getenv("COOKIE_SAMESITE", "lax")  # lax | strict | none
+    CSRF_ENABLED: bool = os.getenv("CSRF_ENABLED", "true").lower() == "true"
+    CSRF_SECRET: str = os.getenv("CSRF_SECRET", "")
+
+    # Backwards-compatible token field: JWT tokens may still be returned in the
+    # login response body (e.g. for API clients). The cookie is the primary
+    # transport for browser sessions.
+    USE_COOKIE_AUTH: bool = os.getenv("USE_COOKIE_AUTH", "true").lower() == "true"
 
     STORAGE_PATH: str = os.getenv("STORAGE_PATH", str(BASE_DIR / "storage"))
     CACHE_PATH: str = os.getenv("CACHE_PATH", str(BASE_DIR / "cache"))
@@ -46,6 +64,7 @@ class Settings(BaseSettings):
     AI_ENABLED: bool = bool(os.getenv("AI_API_KEY") and os.getenv("AI_BASE_URL"))
 
     WORKER_INLINE: bool = os.getenv("WORKER_INLINE", "true").lower() == "true"
+    
     # SECURITY: CORS_ORIGINS must be explicitly configured in production
     CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
 
@@ -82,19 +101,65 @@ class Settings(BaseSettings):
 
     def validate_production(self) -> list[str]:
         """Validate settings for production deployment."""
-        warnings = []
+        errors = []
+        warnings_list = []
+
         if self.ENV == "production":
             if self.DEBUG:
-                warnings.append("DEBUG should be False in production")
+                errors.append("DEBUG must be False in production")
+            if self.CORS_ORIGINS == "*" or self.CORS_ORIGINS.strip() == "":
+                errors.append("CORS_ORIGINS must be explicitly set (no wildcards) in production")
+            if not self.SECRET_KEY or len(self.SECRET_KEY) < 32:
+                errors.append("SECRET_KEY must be set to a strong random value (>= 32 chars) in production")
+            if not self.JWT_SECRET or len(self.JWT_SECRET) < 32:
+                errors.append("JWT_SECRET must be set to a strong random value (>= 32 chars) in production")
+            if self.SECRET_KEY and self.JWT_SECRET and self.SECRET_KEY == self.JWT_SECRET:
+                warnings_list.append("SECRET_KEY and JWT_SECRET should be different values")
+            if self.COOKIE_SAMESITE not in ("lax", "strict", "none"):
+                errors.append("COOKIE_SAMESITE must be one of: lax, strict, none")
+            if self.WORKER_INLINE:
+                warnings_list.append("WORKER_INLINE should be False in production (use separate worker)")
+            if "sqlite" in self.DATABASE_URL.lower():
+                warnings_list.append("SQLite not recommended for production; use PostgreSQL")
+            if self.ACCESS_TOKEN_EXPIRE_MINUTES <= 0:
+                errors.append("ACCESS_TOKEN_EXPIRE_MINUTES must be a positive integer")
+
+        # Always warn about weak defaults in development
+        if self.ENV == "development":
+            if self.SECRET_KEY in ("", "supersecretkey", "CHANGE_ME_GENERATE_STRONG_RANDOM_KEY_48_CHARS"):
+                warnings_list.append("Using default SECRET_KEY - generate a strong one for production")
+            if self.JWT_SECRET in ("", "superjwtsecret", "CHANGE_ME_GENERATE_STRONG_RANDOM_KEY_48_CHARS"):
+                warnings_list.append("Using default JWT_SECRET - generate a strong one for production")
             if self.CORS_ORIGINS == "*":
-                warnings.append("CORS_ORIGINS should not be wildcard in production")
-        return warnings
+                warnings_list.append("CORS_ORIGINS is wildcard - restrict in production")
+
+        if warnings_list:
+            for w in warnings_list:
+                warnings.warn(w, UserWarning, stacklevel=2)
+
+        return errors
+
+    def validate_startup(self) -> None:
+        """Validate settings at startup, raise on critical errors."""
+        if self.ENV != "production":
+            # In development, generate strong random secrets when none are set.
+            # Set them explicitly to keep sessions across restarts.
+            if not self.SECRET_KEY:
+                self.SECRET_KEY = _generate_secret(48)
+                logger.warning("Generated SECRET_KEY for development; set SECRET_KEY explicitly to keep sessions across restarts")
+            if not self.JWT_SECRET:
+                self.JWT_SECRET = _generate_secret(48)
+                logger.warning("Generated JWT_SECRET for development; set JWT_SECRET explicitly to keep sessions across restarts")
+        errors = self.validate_production()
+        if errors:
+            raise RuntimeError("Configuration validation failed:\n" + "\n".join(f"  - {e}" for e in errors))
 
 
 @lru_cache
 def get_settings() -> Settings:
     settings = Settings()
     settings.ensure_dirs()
+    settings.validate_startup()
     return settings
 
 

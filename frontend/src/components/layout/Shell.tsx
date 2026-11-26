@@ -190,14 +190,14 @@ export function Shell() {
   const setPaletteOpen = useUI((s) => s.setPaletteOpen);
   const navigate = useNavigate();
   const location = useLocation();
-  const token = useAuth((s) => s.token);
+  const user = useAuth((s) => s.user);
   const loading = useAuth((s) => s.loading);
   const { projectId } = useUI();
 
   const { data: projects } = useQuery({
     queryKey: ['projects', 'top'],
     queryFn: () => features.projects.list(),
-    enabled: !!token,
+    enabled: !!user,
     refetchOnMount: false,
   });
 
@@ -209,7 +209,7 @@ export function Shell() {
     }
   }, [topProject?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!loading && !token) {
+  if (!loading && !user) {
     return null;
   }
 

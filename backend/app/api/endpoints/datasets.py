@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import math
 import uuid
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy.orm import Session
 
@@ -10,10 +13,10 @@ from app.api.deps import get_current_user
 from app.core.database import get_db
 from app.core.errors import DataProcessingError, NotFoundError, ValidationError
 from app.models import (
-    Dataset, DatasetColumn, DatasetVersion, Transformation,
+    Dataset, DatasetColumn, DatasetVersion, Project, Transformation,
 )
 from app.repositories.dataset_repo import (
-    dataset_dict, get_dataset_for_user, load_dataset_df,
+    dataset_dict, get_dataset_for_user, get_project_for_user, load_dataset_df,
 )
 from app.schemas import CleanRequest, DatasetUpdate, TransformRequest
 from app.services import profile as profile_service
@@ -32,7 +35,7 @@ from app.services.demo import demo_dataset, loads_demo
 from app.services.pipeline import run_pipeline
 from app.services.profile import profile_dataframe
 
-router = APIRouter(prefix="/api/datasets", tags=["datasets"])
+router = APIRouter(prefix="/datasets", tags=["datasets"])
 
 
 @router.post("/upload")
@@ -44,6 +47,7 @@ async def upload_dataset(
     user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    project = get_project_for_user(db, project_id, user.id)
     content = await file.read()
     safe_name, ext, store_id = validate_upload(file.filename or "dataset", content)
     store_incoming(content, store_id)
@@ -59,7 +63,7 @@ async def upload_dataset(
     save_canonical(df, file_id)
     ds_name = name or (Path(safe_name).stem.replace("_", " ").replace("-", " ").title()[:200])
     ds = Dataset(
-        project_id=project_id,
+        project_id=project.id,
         name=ds_name,
         description=description,
         source_type=ext.lstrip("."),
@@ -96,11 +100,12 @@ def import_demo(payload: __import__("app.schemas", fromlist=["DemoImport"]).Demo
                 user=Depends(get_current_user), db: Session = Depends(get_db)):
     if payload.name not in loads_demo():
         raise ValidationError(f"Unknown demo dataset '{payload.name}'. Available: {', '.join(loads_demo())}")
+    project = get_project_for_user(db, payload.project_id, user.id)
     df = demo_dataset(payload.name)
     file_id = uuid.uuid4().hex
     save_canonical(df, file_id)
     ds = Dataset(
-        project_id=payload.project_id,
+        project_id=project.id,
         name=payload.name.replace("_", " ").title(),
         description=f"Demo dataset: {payload.name}",
         source_type="demo",
@@ -135,7 +140,11 @@ def list_demo(user=Depends(get_current_user)):
 
 @router.get("")
 def list_datasets(user=Depends(get_current_user), db: Session = Depends(get_db)):
-    datasets = db.query(Dataset).order_by(Dataset.created_at.desc()).all()
+    # Tenant isolation: users see datasets in their own projects (or ownerless ones).
+    q = db.query(Dataset).join(Project).filter(
+        (Project.owner_id == user.id) | (Project.owner_id.is_(None))
+    )
+    datasets = q.order_by(Dataset.created_at.desc()).all()
     return {"datasets": [dataset_dict(d) for d in datasets]}
 
 
@@ -316,12 +325,27 @@ def _dtype_str(dt: str) -> str:
     return "object"
 
 
+def _jsonable(v):
+    """Convert a cell value to a JSON-safe Python value (starlette rejects NaN)."""
+    if v is None or (isinstance(v, float) and math.isnan(v)):
+        return None
+    if isinstance(v, pd.Timestamp):
+        return str(v)
+    if isinstance(v, np.integer):
+        return int(v)
+    if isinstance(v, np.floating):
+        return float(v)
+    if isinstance(v, np.bool_):
+        return bool(v)
+    return v
+
+
 def _preview(df, limit: int, start: int = 0) -> dict:
-    import pandas as pd
     sub = df.iloc[start:start + limit]
+    rows = [[_jsonable(v) for v in row] for row in sub.values.tolist()]
     return {
         "columns": [str(c) for c in df.columns],
-        "rows": sub.where(pd.notna(sub), None).values.tolist(),
+        "rows": rows,
         "row_count": int(len(df)),
         "truncated": int(len(df)) > start + limit,
     }

@@ -11,7 +11,7 @@ from app.repositories.dataset_repo import get_dataset_for_user, load_dataset_df
 from app.schemas import SQLRequest
 from app.services import sql_engine
 
-router = APIRouter(prefix="/api/sql", tags=["sql"])
+router = APIRouter(prefix="/sql", tags=["sql"])
 
 
 @router.post("/run")
@@ -37,8 +37,11 @@ def run_sql(payload: SQLRequest, user=Depends(get_current_user), db: Session = D
 
 @router.get("/schema")
 def sql_schema(user=Depends(get_current_user), db: Session = Depends(get_db)):
-    from app.models import Dataset, DatasetColumn
-    datasets = db.query(Dataset).all()
+    from app.models import Dataset, DatasetColumn, Project
+    # Tenant isolation: only show the user's own projects' datasets.
+    datasets = db.query(Dataset).join(Project).filter(
+        (Project.owner_id == user.id) | (Project.owner_id.is_(None))
+    ).all()
     out = []
     for ds in datasets:
         cols = db.query(DatasetColumn).filter(DatasetColumn.dataset_id == ds.id).order_by(DatasetColumn.index).all()
@@ -54,13 +57,13 @@ def sql_schema(user=Depends(get_current_user), db: Session = Depends(get_db)):
 
 @router.get("/queries")
 def saved_queries(user=Depends(get_current_user), db: Session = Depends(get_db)):
-    queries = db.query(Query).filter(Query.is_saved == True).order_by(Query.updated_at.desc()).limit(200).all()
+    queries = db.query(Query).filter(Query.is_saved == True, Query.user_id == user.id).order_by(Query.updated_at.desc()).limit(200).all()
     return {"queries": [_q(q) for q in queries]}
 
 
 @router.get("/history")
 def query_history(user=Depends(get_current_user), db: Session = Depends(get_db)):
-    queries = db.query(Query).filter(Query.is_saved == False).order_by(Query.updated_at.desc()).limit(200).all()
+    queries = db.query(Query).filter(Query.is_saved == False, Query.user_id == user.id).order_by(Query.updated_at.desc()).limit(200).all()
     return {"queries": [_q(q) for q in queries]}
 
 
@@ -76,7 +79,7 @@ def snapshot_query(payload: SQLRequest, user=Depends(get_current_user), db: Sess
 
 @router.get("/snippets")
 def snippets(user=Depends(get_current_user), db: Session = Depends(get_db)):
-    snips = db.query(SQLSnippet).limit(100).all()
+    snips = db.query(SQLSnippet).filter(SQLSnippet.user_id == user.id).limit(100).all()
     return {"snippets": [{"id": s.id, "name": s.name, "sql": s.sql, "description": s.description} for s in snips]}
 
 

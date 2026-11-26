@@ -73,7 +73,7 @@ export function MLPanel({ datasetId }: { datasetId: string }) {
 
   const deleteModel = async (m: MLModelRecord) => {
     try {
-      await api<void>(`/api/ml/models/${m.id}`, { method: 'DELETE' });
+      await api<void>(`/ml/models/${m.id}`, { method: 'DELETE' });
       qc.invalidateQueries({ queryKey: ['ml-models'] });
       toast('Model deleted', undefined, 'success');
     } catch {

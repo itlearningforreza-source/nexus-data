@@ -16,7 +16,7 @@ from app.services import ai as ai_service
 
 logger = logging.getLogger("nexus")
 
-router = APIRouter(prefix="/api/ai", tags=["ai"])
+router = APIRouter(prefix="/ai", tags=["ai"])
 
 
 @router.get("/conversations")

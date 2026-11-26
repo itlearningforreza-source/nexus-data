@@ -17,7 +17,7 @@ from app.services.charts import _agg as chart_agg, _f as chart_f
 
 logger = logging.getLogger("nexus")
 
-router = APIRouter(prefix="/api/reports", tags=["reports"])
+router = APIRouter(prefix="/reports", tags=["reports"])
 
 
 @router.get("")

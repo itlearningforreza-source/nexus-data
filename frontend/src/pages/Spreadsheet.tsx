@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronLeft, Loader2, Database, ExternalLink } from 'lucide-react';
+import { ChevronLeft, Database } from 'lucide-react';
 import { features } from '@/lib/features';
-import { Button, Card, Select, Badge, toast } from '@/components/ui';
+import { Button, Card, Select, Badge } from '@/components/ui';
 import Spreadsheet from '@/components/dataset/Spreadsheet';
 
 export default function SpreadsheetPage() {
@@ -48,7 +48,7 @@ export default function SpreadsheetPage() {
             ))}
           </Select>
           {selectedDataset && (
-            <Badge variant="secondary" className="gap-1">
+            <Badge tone="blue" className="gap-1">
               <Database className="h-3 w-3" />
               {selectedDataset.row_count.toLocaleString()} rows · {selectedDataset.column_count} cols
             </Badge>

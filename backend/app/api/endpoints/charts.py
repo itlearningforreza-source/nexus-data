@@ -11,7 +11,7 @@ from app.repositories.dataset_repo import get_dataset_for_user, load_dataset_df
 from app.schemas import ChartRequest
 from app.services import charts as chart_service
 
-router = APIRouter(prefix="/api/charts", tags=["charts"])
+router = APIRouter(prefix="/charts", tags=["charts"])
 
 
 @router.post("/build")

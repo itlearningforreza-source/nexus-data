@@ -23,7 +23,7 @@ router = APIRouter(tags=["search-jobs-export"])
 
 
 # ── Global Search ─────────────────────────────────────────────────────────
-@router.get("/api/search")
+@router.get("/search")
 def global_search(q: str = "", user=Depends(get_current_user), db: Session = Depends(get_db)):
     query = (q or "").strip().lower()
     results = {"projects": [], "datasets": [], "charts": [], "dashboards": [], "reports": [],
@@ -54,7 +54,7 @@ def global_search(q: str = "", user=Depends(get_current_user), db: Session = Dep
 
 
 # ── Export ────────────────────────────────────────────────────────────────
-@router.post("/api/export")
+@router.post("/export")
 def export_data(payload: ExportRequest, user=Depends(get_current_user), db: Session = Depends(get_db)):
     if payload.dataset_id:
         ds = get_dataset_for_user(db, payload.dataset_id, user.id)
@@ -76,7 +76,7 @@ def export_data(payload: ExportRequest, user=Depends(get_current_user), db: Sess
     return {"file": fname, "url": f"/api/export/download/{fname}", "format": payload.format}
 
 
-@router.get("/api/export/download/{fname}")
+@router.get("/export/download/{fname}")
 def download_export(fname: str, user=Depends(get_current_user)):
     path = Path(settings.export_dir) / Path(fname).name
     if not path.exists():
@@ -85,17 +85,17 @@ def download_export(fname: str, user=Depends(get_current_user)):
 
 
 # ── Jobs ──────────────────────────────────────────────────────────────────
-@router.get("/api/jobs")
+@router.get("/jobs")
 def list_jobs(user=Depends(get_current_user), db: Session = Depends(get_db)):
     from app.models import Job
-    jobs = db.query(Job).order_by(Job.created_at.desc()).limit(100).all()
+    jobs = db.query(Job).filter(Job.user_id == user.id).order_by(Job.created_at.desc()).limit(100).all()
     return {"jobs": [_j(j) for j in jobs]}
 
 
-@router.get("/api/jobs/{job_id}")
+@router.get("/jobs/{job_id}")
 def get_job(job_id: str, user=Depends(get_current_user), db: Session = Depends(get_db)):
     from app.models import Job
-    j = db.query(Job).filter(Job.id == job_id).first()
+    j = db.query(Job).filter(Job.id == job_id, Job.user_id == user.id).first()
     if not j:
         raise NotFoundError("Job not found.")
     return {"job": _j(j)}
@@ -103,7 +103,8 @@ def get_job(job_id: str, user=Depends(get_current_user), db: Session = Depends(g
 
 def _j(j) -> dict:
     return {
-        "id": j.id, "name": j.name, "task": j.task, "status": j.status,
+        "id": j.id, "name": j.name, "task": j.task,
+        "status": j.status.value if hasattr(j.status, "value") else j.status,
         "progress": j.progress, "result": j.result, "error": j.error,
         "created_at": j.created_at.isoformat() if j.created_at else None,
         "completed_at": j.completed_at.isoformat() if j.completed_at else None,
@@ -118,8 +119,9 @@ def health():
 
 @router.get("/ready")
 def ready(db: Session = Depends(get_db)):
+    from fastapi.responses import JSONResponse
     try:
         db.execute(__import__("sqlalchemy").text("SELECT 1"))
-        return {"status": "ready", "database": "connected"}
-    except Exception as exc:  # noqa: BLE001
-        return {"status": "not_ready", "database": str(exc)}
+        return JSONResponse(status_code=200, content={"status": "ready", "database": "connected"})
+    except Exception:
+        return JSONResponse(status_code=503, content={"status": "not_ready", "database": "error"})

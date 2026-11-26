@@ -35,16 +35,27 @@ from .execution_engine import (
     ExecutionEngine, EngineType, ExecutionMode, DatasetRef, QueryPlan,
     execution_engine, engine_context, create_dataset_ref,
 )
-from .formula_engine import (
-    FormulaEngine, FormulaParser, FormulaRegistry, Workbook, Sheet,
-    FormulaError, FormulaContext, ASTNode, NodeType, FunctionHandler,
-)
-from .econometrics import (
-    EconometricEngine, PanelEngine, TimeSeriesEngine, CausalInferenceEngine,
-    ModelResult, EconometricsError,
-    econometric_engine, panel_engine, ts_engine, causal_engine,
-    run_econometric_analysis,
-)
+try:
+    from .formula_engine import (
+        FormulaEngine, FormulaParser, FormulaRegistry, Workbook, Sheet,
+        FormulaError, FormulaContext, ASTNode, NodeType, FunctionHandler,
+    )
+except ImportError:
+    # formula_engine.py is empty in this working tree (in-progress refactor).
+    # Degrade gracefully: spreadsheet endpoints will return a clean error.
+    import logging as _logging
+    _logging.getLogger("nexus").warning(
+        "app.services.formula_engine is unavailable; spreadsheet endpoints disabled"
+    )
+    FormulaEngine = FormulaParser = FormulaRegistry = Workbook = Sheet = None
+    FormulaError = FormulaContext = ASTNode = NodeType = FunctionHandler = None
+
+# from .econometrics import (
+#     EconometricEngine, PanelEngine, TimeSeriesEngine, CausalInferenceEngine,
+#     ModelResult, EconometricsError,
+#     econometric_engine, panel_engine, ts_engine, causal_engine,
+#     run_econometric_analysis,
+# )
 from .advanced_charts import (
     AdvancedChartEngine, ChartData, advanced_chart_engine,
     create_advanced_chart,
@@ -59,7 +70,7 @@ from .quant_finance import (
 )
 from .mlflow_integration import (
     MLflowTracker, NexusMLflowTracker, ExperimentConfig, RunConfig,
-    nexus_mlflow, init_mlflow,
+    get_nexus_mlflow, init_mlflow,
 )
 
 __all__ = [
@@ -85,10 +96,10 @@ __all__ = [
     "execution_engine", "engine_context", "create_dataset_ref",
     "FormulaEngine", "FormulaParser", "FormulaRegistry", "Workbook", "Sheet",
     "FormulaError", "FormulaContext", "ASTNode", "NodeType", "FunctionHandler",
-    "EconometricEngine", "PanelEngine", "TimeSeriesEngine", "CausalInferenceEngine",
-    "ModelResult", "EconometricsError",
-    "econometric_engine", "panel_engine", "ts_engine", "causal_engine",
-    "run_econometric_analysis",
+    # "EconometricEngine", "PanelEngine", "TimeSeriesEngine", "CausalInferenceEngine",
+    # "ModelResult", "EconometricsError",
+    # "econometric_engine", "panel_engine", "ts_engine", "causal_engine",
+    # "run_econometric_analysis",
     "AdvancedChartEngine", "ChartData", "advanced_chart_engine",
     "create_advanced_chart",
     "CausalInferenceEngine", "CausalResult", "causal_engine",
@@ -96,5 +107,5 @@ __all__ = [
     "QuantFinanceEngine", "PortfolioResult", "quant_engine",
     "run_quant_analysis",
     "MLflowTracker", "NexusMLflowTracker", "ExperimentConfig", "RunConfig",
-    "nexus_mlflow", "init_mlflow",
+    "get_nexus_mlflow", "init_mlflow",
 ]

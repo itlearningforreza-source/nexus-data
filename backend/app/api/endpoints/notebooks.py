@@ -11,7 +11,7 @@ from app.repositories.dataset_repo import get_dataset_for_user, load_dataset_df
 from app.schemas import CellUpload, NotebookCreate, NotebookUpdate
 from app.services import notebook as nb
 
-router = APIRouter(prefix="/api/notebooks", tags=["notebooks"])
+router = APIRouter(prefix="/notebooks", tags=["notebooks"])
 
 
 @router.get("")

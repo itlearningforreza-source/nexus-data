@@ -9,7 +9,7 @@ from app.core.errors import NotFoundError
 from app.models import Dashboard
 from app.schemas import DashboardCreate, DashboardUpdate
 
-router = APIRouter(prefix="/api/dashboards", tags=["dashboards"])
+router = APIRouter(prefix="/dashboards", tags=["dashboards"])
 
 
 @router.get("")

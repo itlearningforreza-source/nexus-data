@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import datetime as dt
+import enum
 import uuid
 
 from sqlalchemy import (
-    String, Integer, Float, Boolean, DateTime, Text, JSON, ForeignKey, func
+    String, Integer, Float, Boolean, DateTime, Text, JSON, ForeignKey, func, Enum as SQLEnum, Index
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, declared_attr
 
 from app.core.database import Base
 
@@ -337,24 +338,7 @@ class AuditLog(Base):
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow, index=True)
 
 
-class Job(Base, TimestampMixin):
-    __tablename__ = "jobs"
-
-    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=uuid_str)
-    name: Mapped[str] = mapped_column(String(200))
-    task: Mapped[str] = mapped_column(String(100))
-    payload: Mapped[dict] = mapped_column(JSON, default=dict)
-    status: Mapped[str] = mapped_column(String(20), default="queued", index=True)
-    progress: Mapped[float] = mapped_column(Float, default=0.0)
-    result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    error: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    organization_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
-    started_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
-    completed_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
-
-
-class JobStatus:
+class JobStatus(str, enum.Enum):
     QUEUED = "queued"
     RUNNING = "running"
     COMPLETED = "completed"
@@ -362,14 +346,61 @@ class JobStatus:
     CANCELLED = "cancelled"
 
 
+class JobPriority(int, enum.Enum):
+    LOW = 0
+    NORMAL = 50
+    HIGH = 100
+    CRITICAL = 200
+
+
+class Job(Base):
+    __tablename__ = "jobs"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=uuid_str)
+    name: Mapped[str] = mapped_column(String(200))
+    task: Mapped[str] = mapped_column(String(100), index=True)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[JobStatus] = mapped_column(SQLEnum(JobStatus), default=JobStatus.QUEUED, index=True)
+    priority: Mapped[int] = mapped_column(Integer, default=JobPriority.NORMAL)
+    progress: Mapped[float] = mapped_column(Float, default=0.0)
+    result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    error: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    organization_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    max_retries: Mapped[int] = mapped_column(Integer, default=3)
+    started_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    completed_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    scheduled_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    timeout_seconds: Mapped[float] = mapped_column(Float, default=3600.0)
+    worker_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    resource_memory_mb: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    resource_cpu_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow, index=True)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow, onupdate=dt.datetime.utcnow)
+
+    __table_args__ = (
+        Index("ix_jobs_status_priority_created", "status", "priority", "created_at"),
+        Index("ix_jobs_scheduled_status", "scheduled_at", "status"),
+    )
+
+
 class Favorite(Base):
     __tablename__ = "favorites"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    user_id: Mapped[int] = mapped_column(Integer)  # indexed by ix_favorites_user_id in __table_args__
     resource_type: Mapped[str] = mapped_column(String(30))
     resource_id: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+
+    __table_args__ = (
+        Index("ix_favorites_user_id", "user_id"),
+        Index("ix_favorites_resource", "resource_type", "resource_id"),
+    )
 
 
 class SQLSnippet(Base, TimestampMixin):

@@ -488,10 +488,19 @@ class NexusMLflowTracker:
         return metrics
 
 
-# Global instance
-nexus_mlflow = NexusMLflowTracker()
+# Global instance (lazy-initialized)
+_nexus_mlflow: NexusMLflowTracker | None = None
 
 
+def get_nexus_mlflow() -> NexusMLflowTracker:
+    """Get or create the global NexusMLflowTracker instance."""
+    global _nexus_mlflow
+    if _nexus_mlflow is None:
+        _nexus_mlflow = NexusMLflowTracker()
+    return _nexus_mlflow
+
+
+# Backward compatibility
 def init_mlflow(tracking_uri: str = None) -> MLflowTracker:
     """Initialize MLflow tracker."""
     return MLflowTracker(tracking_uri)

@@ -1018,24 +1018,6 @@ def func_weekday(serial_number, return_type=1, context=None) -> int:
     else:
         return (py_weekday + 1) % 7 + 1
 
-FormulaEngine._to_datetime = staticmethod(lambda v: (
-    v if isinstance(v, datetime) else
-    v if isinstance(v, date) else
-    datetime.fromordinal(int(v) + 693594) if isinstance(v, (int, float)) and v > 0 else
-    datetime.strptime(str(v), "%Y-%m-%d") if isinstance(v, str) and '-' in v else
-    datetime.now()
-))
-
-FormulaEngine._values_equal = staticmethod(lambda a, b: (
-    str(a).strip().upper() == str(b).strip().upper()
-))
-
-FormulaEngine._match_criteria = staticmethod(lambda value, criteria: (
-    FormulaEngine._values_equal(value, criteria) if isinstance(criteria, (str, int, float)) else
-    True  # Simplified - would need full criteria parsing
-))
-
-FormulaEngine._to_number_static = FormulaContext._to_number_static
 
 
 class FormulaParser:
@@ -1046,8 +1028,9 @@ class FormulaParser:
         '*': (4, 'left'), '/': (4, 'left'),
         '+': (3, 'left'), '-': (3, 'left'),
         '&': (2, 'left'),
-        '=': (1, 'left'), '<>': (1, 'left'), '<': (1, 'left),
-        '>': (1, 'left), '<=': (1, 'left), '>=': (1, 'left),
+        '=': (1, 'left'), '<>': (1, 'left'),
+        '<': (1, 'left'), '>': (1, 'left'),
+        '<=': (1, 'left'), '>=': (1, 'left'),
     }
 
     def __init__(self):
@@ -1063,6 +1046,9 @@ class FormulaParser:
         self.tokens = self._tokenize(self.formula)
         self.pos = 0
         node = self._parse_expression(0)
+        # The tokenizer emits trailing EOF markers; consume them.
+        while self.pos < len(self.tokens) and self.tokens[self.pos]['type'] == 'EOF':
+            self._advance()
         if self.pos < len(self.tokens):
             raise FormulaError("#VALUE!", "Unexpected tokens after expression")
         return node
@@ -1111,7 +1097,32 @@ class FormulaParser:
                 tokens.append({'type': 'string', 'value': value, 'start': start, 'end': i+1})
                 i += 1
                 continue
-            
+
+            # Quoted sheet references: 'Sheet Name'!A1 or 'Sheet Name'!A1:B5
+            if ch == "'":
+                start = i
+                i += 1
+                while i < len(formula) and formula[i] != "'":
+                    if i + 1 < len(formula) and formula[i] == "'" and formula[i+1] == "'":
+                        i += 2
+                        continue
+                    i += 1
+                if i >= len(formula):
+                    raise FormulaError("#VALUE!", "Unterminated quoted sheet name")
+                sheet = formula[start+1:i].replace("''", "'")
+                i += 1  # closing quote
+                if i < len(formula) and formula[i] == '!':
+                    i += 1
+                    ref_start = i
+                    while i < len(formula) and (formula[i].isalnum() or formula[i] == ':'):
+                        i += 1
+                    ref = formula[ref_start:i]
+                    if not ref:
+                        raise FormulaError("#VALUE!", "Missing cell reference after sheet name")
+                    tokens.append({'type': 'reference', 'value': f"{sheet}!{ref}", 'start': start, 'end': i})
+                    continue
+                raise FormulaError("#VALUE!", "Expected '!' after quoted sheet name")
+
             # Range reference (A1:B2)
             if ch.isalpha():
                 start = i
@@ -1189,7 +1200,7 @@ class FormulaParser:
         
         while True:
             tok = self._current()
-            if tok['type'] != 'operator':
+            if tok['type'] == 'EOF' or tok['type'] != 'operator':
                 break
             
             op = tok['value']
@@ -1547,3 +1558,24 @@ class Sheet:
                 row_data.append(self.cells.get((r, c)))
             result.append(row_data)
         return result
+
+
+# ── Static helpers assigned post-definition (see class definitions above) ──
+FormulaEngine._to_datetime = staticmethod(lambda v: (
+    v if isinstance(v, datetime) else
+    v if isinstance(v, date) else
+    datetime.fromordinal(int(v) + 693594) if isinstance(v, (int, float)) and v > 0 else
+    datetime.strptime(str(v), "%Y-%m-%d") if isinstance(v, str) and '-' in v else
+    datetime.now()
+))
+
+FormulaEngine._values_equal = staticmethod(lambda a, b: (
+    str(a).strip().upper() == str(b).strip().upper()
+))
+
+FormulaEngine._match_criteria = staticmethod(lambda value, criteria: (
+    FormulaEngine._values_equal(value, criteria) if isinstance(criteria, (str, int, float)) else
+    True  # Simplified - would need full criteria parsing
+))
+
+FormulaEngine._to_number_static = FormulaContext._to_number_static

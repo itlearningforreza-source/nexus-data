@@ -63,10 +63,9 @@ export function applyInitialTheme() {
   document.documentElement.classList.toggle('dark', t === 'dark');
 }
 
-window.addEventListener('nexus:logout', async () => {
-  const { setToken, setStoredUser } = await import('@/lib/api');
-  const { useAuth } = await import('@/store/auth');
-  setToken(null);
-  setStoredUser(null);
-  useAuth.getState().logout();
+window.addEventListener('nexus:logout', () => {
+  void (async () => {
+    const { useAuth } = await import('@/store/auth');
+    await useAuth.getState().logout();
+  })();
 });

@@ -11,7 +11,7 @@ from app.schemas import ProjectCreate, ProjectUpdate
 from app.models import Project
 from app.core.errors import NotFoundError
 
-router = APIRouter(prefix="/api/users", tags=["users"])
+router = APIRouter(prefix="/users", tags=["users"])
 
 
 class UserUpdate(BaseModel):

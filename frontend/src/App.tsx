@@ -37,8 +37,8 @@ const queryClient = new QueryClient({
 });
 
 function RequireAuth() {
-  const { token } = useAuth();
-  return token ? <Outlet /> : <Navigate to="/auth" replace />;
+  const { user } = useAuth();
+  return user ? <Outlet /> : <Navigate to="/auth" replace />;
 }
 
 function ScrollToTop() {

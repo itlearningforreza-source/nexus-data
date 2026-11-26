@@ -1,35 +1,32 @@
 import { create } from 'zustand';
-import { api, getStoredUser, getToken, setStoredUser, setToken } from '@/lib/api';
+import { api, getStoredUser, setStoredUser } from '@/lib/api';
 import type { User } from '@/lib/types';
 
 interface AuthState {
   user: User | null;
-  token: string | null;
   initialized: boolean;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   register: (name: string, email: string, password: string) => Promise<void>;
-  logout: () => void;
+  logout: () => Promise<void>;
   refreshMe: () => Promise<void>;
   setUser: (user: User | null) => void;
 }
 
-export const useAuth = create<AuthState>((set, get) => ({
+export const useAuth = create<AuthState>((set) => ({
   user: getStoredUser(),
-  token: getToken(),
   initialized: true,
   loading: false,
 
   async login(email, password) {
     set({ loading: true });
     try {
-      const res = await api<{ access_token: string; user: User }>('/api/auth/login', {
+      const res = await api<{ access_token: string; user: User }>('/auth/login', {
         method: 'POST',
         body: { email, password },
       });
-      setToken(res.access_token);
       setStoredUser(res.user);
-      set({ user: res.user, token: res.access_token, loading: false });
+      set({ user: res.user, loading: false });
     } catch (e) {
       set({ loading: false });
       throw e;
@@ -39,29 +36,32 @@ export const useAuth = create<AuthState>((set, get) => ({
   async register(name, email, password) {
     set({ loading: true });
     try {
-      const res = await api<{ access_token: string; user: User }>('/api/auth/register', {
+      const res = await api<{ access_token: string; user: User }>('/auth/register', {
         method: 'POST',
         body: { name, email, password },
       });
-      setToken(res.access_token);
       setStoredUser(res.user);
-      set({ user: res.user, token: res.access_token, loading: false });
+      set({ user: res.user, loading: false });
     } catch (e) {
       set({ loading: false });
       throw e;
     }
   },
 
-  logout() {
-    setToken(null);
+  async logout() {
+    set({ loading: true });
+    try {
+      await api('/auth/logout', { method: 'POST' });
+    } catch {
+      // Server-side revocation may fail if already logged out; clear anyway.
+    }
     setStoredUser(null);
-    set({ user: null, token: null });
+    set({ user: null, loading: false });
   },
 
   async refreshMe() {
-    if (!get().token) return;
     try {
-      const res = await api<User>('/api/auth/me');
+      const res = await api<User>('/auth/me');
       setStoredUser(res);
       set({ user: res });
     } catch {

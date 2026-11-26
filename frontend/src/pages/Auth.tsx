@@ -11,12 +11,12 @@ export default function Auth() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const { login, register, token } = useAuth();
+  const { login, register, user } = useAuth();
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (token) navigate('/');
-  }, [token, navigate]);
+    if (user) navigate('/');
+  }, [user, navigate]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();

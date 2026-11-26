@@ -21,14 +21,25 @@ from app.core.database import get_db
 from sqlalchemy.orm import Session
 from app.core.errors import ValidationError
 from app.repositories.dataset_repo import get_dataset_for_user, load_dataset_df
-from app.services.formula_engine import (
-    FormulaEngine, Workbook, FormulaParser, FormulaError,
-    FormulaContext, FormulaRegistry
-)
+try:
+    from app.services.formula_engine import (
+        FormulaEngine, Workbook, FormulaParser, FormulaError,
+        FormulaContext, FormulaRegistry
+    )
+except ImportError:
+    FormulaEngine = Workbook = FormulaParser = FormulaError = FormulaContext = FormulaRegistry = None
+
+from app.core.errors import AppError as _SpreadsheetUnavailableError
+
+
+def _require_engine() -> None:
+    """Raise a structured error when the formula engine is unavailable."""
+    if FormulaEngine is None or Workbook is None:
+        raise _SpreadsheetUnavailableError("Spreadsheet formula engine is unavailable.")
 
 logger = logging.getLogger("nexus")
 
-router = APIRouter(prefix="/api/spreadsheet", tags=["spreadsheet"])
+router = APIRouter(prefix="/spreadsheet", tags=["spreadsheet"])
 
 
 # In-memory workbook storage (in production, use Redis or database)
@@ -121,6 +132,7 @@ def _get_workbook(workbook_id: str) -> Workbook:
 
 
 def _get_engine(workbook_id: str) -> FormulaEngine:
+    _require_engine()
     wb = _get_workbook(workbook_id)
     return FormulaEngine(wb)
 
@@ -132,8 +144,9 @@ def create_workbook(
     db: Session = Depends(get_db)
 ):
     """Create a new spreadsheet workbook from a dataset."""
+    _require_engine()
     import uuid
-    
+
     ds = get_dataset_for_user(db, payload.dataset_id, user.id)
     df = load_dataset_df(ds)
     
@@ -263,7 +276,7 @@ def set_cell(
                 pass  # Formula engine handles this
         
         # Recalculate dependents
-        cell_key = f"{payload.sheet_name}!{engine._coords_to_a1(payload.row, payload.col)}
+        cell_key = f"{payload.sheet_name}!{engine._coords_to_a1(payload.row, payload.col)}"
         dependents = engine.get_dependents(cell_key)
         
         recalculated = {}

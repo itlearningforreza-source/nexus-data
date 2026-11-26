@@ -1,20 +1,20 @@
 import type { User } from './types';
 
-const TOKEN_KEY = 'nexus_token';
-const USER_KEY = 'nexus_user';
+export const CSRF_COOKIE_NAME = 'nexus_csrf';
+const API_BASE = '/api/v1';
 
-export function getToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
-}
-
-export function setToken(token: string | null) {
-  if (token) localStorage.setItem(TOKEN_KEY, token);
-  else localStorage.removeItem(TOKEN_KEY);
+// Read the double-submit CSRF token from the non-HttpOnly CSRF cookie.
+function getCsrfToken(): string | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie
+    .split('; ')
+    .find((row) => row.startsWith(`${CSRF_COOKIE_NAME}=`));
+  return match ? match.slice(CSRF_COOKIE_NAME.length + 1) : null;
 }
 
 export function getStoredUser(): User | null {
   try {
-    const raw = localStorage.getItem(USER_KEY);
+    const raw = sessionStorage.getItem('nexus_user');
     return raw ? (JSON.parse(raw) as User) : null;
   } catch {
     return null;
@@ -22,8 +22,8 @@ export function getStoredUser(): User | null {
 }
 
 export function setStoredUser(user: User | null) {
-  if (user) localStorage.setItem(USER_KEY, JSON.stringify(user));
-  else localStorage.removeItem(USER_KEY);
+  if (user) sessionStorage.setItem('nexus_user', JSON.stringify(user));
+  else sessionStorage.removeItem('nexus_user');
 }
 
 export class ApiError extends Error {
@@ -50,10 +50,12 @@ interface RequestOptions {
   timeout?: number;
 }
 
-const PUBLIC_PATHS = new Set(['/api/auth/login', '/api/auth/register', '/health']);
+const PUBLIC_PATHS = new Set(['/auth/login', '/auth/register', '/auth/me', '/health', '/ready', '/live']);
 
 export async function api<T = unknown>(path: string, opts: RequestOptions = {}): Promise<T> {
-  let url = path;
+  // All API paths are passed unprefixed ('/xxx'); the API base is prepended here.
+  let url = path.startsWith('/') ? API_BASE + path : path;
+
   if (opts.query) {
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(opts.query)) {
@@ -64,8 +66,11 @@ export async function api<T = unknown>(path: string, opts: RequestOptions = {}):
   }
 
   const headers: Record<string, string> = {};
-  const token = getToken();
-  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const isUnsafe = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(opts.method ?? 'GET');
+  if (isUnsafe) {
+    const csrf = getCsrfToken();
+    if (csrf) headers['X-CSRF-Token'] = csrf;
+  }
 
   let body: BodyInit | undefined;
   if (opts.form) {
@@ -85,6 +90,7 @@ export async function api<T = unknown>(path: string, opts: RequestOptions = {}):
       headers,
       body,
       signal: controller.signal,
+      credentials: 'include', // Auth cookie is sent with every request.
     });
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {

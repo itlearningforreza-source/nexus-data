@@ -9,9 +9,10 @@ from app.core.errors import NotFoundError
 from app.models import (
     Project, Dataset, Chart, Dashboard, Notebook, Report, MLModel,
 )
+from app.repositories.dataset_repo import get_project_for_user
 from app.schemas import ProjectCreate, ProjectUpdate
 
-router = APIRouter(prefix="/api/projects", tags=["projects"])
+router = APIRouter(prefix="/projects", tags=["projects"])
 
 
 def _p(p: Project, counts: dict | None = None) -> dict:
@@ -26,7 +27,10 @@ def _p(p: Project, counts: dict | None = None) -> dict:
 
 @router.get("")
 def list_projects(user=Depends(get_current_user), db: Session = Depends(get_db)):
-    projects = db.query(Project).filter(Project.is_archived == False).all()
+    projects = db.query(Project).filter(
+        Project.is_archived == False,
+        (Project.owner_id == user.id) | (Project.owner_id.is_(None)),
+    ).all()
     out = []
     for p in projects:
         out.append(_p(p, {"counts": {
@@ -50,9 +54,7 @@ def create_project(payload: ProjectCreate, user=Depends(get_current_user), db: S
 
 @router.get("/{project_id}")
 def get_project(project_id: str, user=Depends(get_current_user), db: Session = Depends(get_db)):
-    p = db.query(Project).filter(Project.id == project_id).first()
-    if not p:
-        raise NotFoundError("Project not found.")
+    p = get_project_for_user(db, project_id, user.id)
     return {"project": _p(p, {"counts": {
         "datasets": db.query(Dataset).filter(Dataset.project_id == p.id).count(),
         "charts": db.query(Chart).filter(Chart.project_id == p.id).count(),
@@ -67,9 +69,7 @@ def get_project(project_id: str, user=Depends(get_current_user), db: Session = D
 
 @router.patch("/{project_id}")
 def update_project(project_id: str, payload: ProjectUpdate, user=Depends(get_current_user), db: Session = Depends(get_db)):
-    p = db.query(Project).filter(Project.id == project_id).first()
-    if not p:
-        raise NotFoundError("Project not found.")
+    p = get_project_for_user(db, project_id, user.id)
     for field in ("name", "description", "is_archived", "is_favorite"):
         val = getattr(payload, field, None)
         if val is not None:
@@ -81,9 +81,7 @@ def update_project(project_id: str, payload: ProjectUpdate, user=Depends(get_cur
 
 @router.delete("/{project_id}")
 def delete_project(project_id: str, user=Depends(get_current_user), db: Session = Depends(get_db)):
-    p = db.query(Project).filter(Project.id == project_id).first()
-    if not p:
-        raise NotFoundError("Project not found.")
+    p = get_project_for_user(db, project_id, user.id)
     db.delete(p)
     db.commit()
     return {"ok": True}
@@ -91,9 +89,7 @@ def delete_project(project_id: str, user=Depends(get_current_user), db: Session 
 
 @router.post("/{project_id}/duplicate")
 def duplicate_project(project_id: str, user=Depends(get_current_user), db: Session = Depends(get_db)):
-    p = db.query(Project).filter(Project.id == project_id).first()
-    if not p:
-        raise NotFoundError("Project not found.")
+    p = get_project_for_user(db, project_id, user.id)
     import copy
     np_ = Project(name=p.name + " (copy)", description=p.description, owner_id=p.owner_id)
     db.add(np_)

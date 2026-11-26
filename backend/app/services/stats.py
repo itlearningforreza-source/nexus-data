@@ -16,6 +16,123 @@ def _nm(s: pd.Series) -> tuple[pd.Series, pd.Series]:
     return a, a
 
 
+def _two_groups(df: pd.DataFrame, column: str, group: str,
+                paired: bool = False) -> tuple[pd.Series, pd.Series]:
+    """Split the value column by the grouping column into two samples.
+
+    Requires exactly two non-empty levels in the grouping column. For paired
+    tests the two samples must have equal length (values compared by position).
+    """
+    s = df[column]
+    g = df[group].dropna()
+    levels = [lvl for lvl in pd.unique(g) if len(_n(s.loc[g == lvl])) > 0]
+    if len(levels) < 2:
+        raise ValueError("Two-sample tests require a grouping column with at least 2 non-empty groups.")
+    a = _n(s.loc[g == levels[0]])
+    b = _n(s.loc[g == levels[1]])
+    if len(a) < 2 or len(b) < 2:
+        raise ValueError("Both groups need at least 2 observations.")
+    if paired and len(a) != len(b):
+        raise ValueError("Paired test requires equal group sizes.")
+    return a, b
+
+
+def ttest(df: pd.DataFrame, column: str, group: str | None = None,
+          mu: float | None = None, paired: bool = False) -> dict[str, Any]:
+    if group:
+        a, b = _two_groups(df, column, group, paired=paired)
+        if paired:
+            d = a.values - b.values
+            res = sps.ttest_rel(a, b)
+            kind = "paired t-test"
+            effect = float(d.mean() / d.std()) if d.std() else 0.0
+        else:
+            res = sps.ttest_ind(a, b, equal_var=False)
+            kind = "independent t-test"
+            pooled = np.sqrt((a.var() + b.var()) / 2)
+            effect = float((a.mean() - b.mean()) / pooled) if pooled else 0.0
+        normal_a, note_a = _normality_note(a)
+        normal_b, note_b = _normality_note(b)
+        interpretation = f"The difference between the two groups is {'statistically significant' if res.pvalue < 0.05 else 'not statistically significant'} (p={res.pvalue:.4f})."
+        if not (normal_a and normal_b):
+            interpretation += " Warning: parametric result; consider Mann-Whitney or Wilcoxon test."
+        return {
+            "test": kind,
+            "statistic": float(res.statistic),
+            "p_value": float(res.pvalue),
+            "sample_size": int(len(a) + len(b)),
+            "group_sample_sizes": [int(len(a)), int(len(b))],
+            "effect_size": round(effect, 4),
+            "group_means": [float(a.mean()), float(b.mean())],
+            "confidence_level": 0.95,
+            "confidence_interval": _diff_ci(a, b, paired),
+            "assumptions": {"normality": normal_a and normal_b, "notes": [note_a, note_b]},
+            "interpretation": interpretation,
+            "significant": bool(res.pvalue < 0.05),
+        }
+
+    # One-sample t-test against the hypothesized mean.
+    a = _n(df[column])
+    if len(a) < 2:
+        raise ValueError("One-sample t-test requires at least 2 observations.")
+    mu = mu if mu is not None else 0.0
+    res = sps.ttest_1samp(a, mu)
+    normal, note = _normality_note(a)
+    interpretation = f"The sample mean ({a.mean():.3f}) is {'significantly' if res.pvalue < 0.05 else 'not significantly'} different from {mu} (p={res.pvalue:.4f})."
+    return {
+        "test": "one-sample t-test",
+        "statistic": float(res.statistic),
+        "p_value": float(res.pvalue),
+        "sample_size": int(len(a)),
+        "sample_mean": float(a.mean()),
+        "hypothesized_mean": mu,
+        "confidence_level": 0.95,
+        "confidence_interval": _mean_ci(a),
+        "assumptions": {"normality": normal, "notes": [note]},
+        "interpretation": interpretation,
+        "significant": bool(res.pvalue < 0.05),
+    }
+
+
+def _mean_ci(s: pd.Series) -> list[float]:
+    se = s.std(ddof=1) / np.sqrt(len(s))
+    m = s.mean()
+    t = sps.t.ppf(0.975, len(s) - 1)
+    return [round(m - t * se, 4), round(m + t * se, 4)]
+
+
+def _diff_ci(a: pd.Series, b: pd.Series, paired: bool) -> list[float]:
+    """95% confidence interval for the difference between two groups.
+
+    For paired tests this is the interval for the mean difference. For
+    independent groups it uses Welch's formula for the SE of the difference
+    in means with Welch–Satterthwaite degrees of freedom.
+    """
+    if paired:
+        diff = a.values - b.values
+        se = np.std(diff, ddof=1) / np.sqrt(len(diff))
+        df_welch = len(diff) - 1
+    else:
+        diff_mean = float(a.mean() - b.mean())
+        se = np.sqrt(a.var(ddof=1) / len(a) + b.var(ddof=1) / len(b))
+        if se == 0:
+            return [round(diff_mean, 4), round(diff_mean, 4)]
+        df_welch = max(
+            (a.var(ddof=1) / len(a) + b.var(ddof=1) / len(b)) ** 2
+            / (
+                (a.var(ddof=1) / len(a)) ** 2 / (len(a) - 1)
+                + (b.var(ddof=1) / len(b)) ** 2 / (len(b) - 1)
+            ),
+            1,
+        )
+    t = sps.t.ppf(0.975, df_welch)
+    if paired:
+        center = float(diff.mean())
+    else:
+        center = diff_mean
+    return [round(center - t * se, 4), round(center + t * se, 4)]
+
+
 def descriptive(df: pd.DataFrame, columns: list[str] | None = None) -> dict[str, Any]:
     cols = columns or [str(c) for c in df.columns]
     out = {"columns": {}}
@@ -26,6 +143,8 @@ def descriptive(df: pd.DataFrame, columns: list[str] | None = None) -> dict[str,
         if len(s) == 0:
             out["columns"][c] = {"error": "No numeric values"}
             continue
+        if s.dtype == bool:
+            s = s.astype("float64")  # numpy 2 rejects arithmetic on bools
         out["columns"][c] = {
             "count": int(len(s)),
             "missing": int(df[c].isna().sum()),
@@ -54,79 +173,6 @@ def _normality_note(s: pd.Series) -> tuple[bool, str]:
     if st.pvalue < 0.05:
         return False, f"Data significantly deviates from normality (Shapiro–Wilk p={st.pvalue:.4f} < 0.05). A non-parametric alternative is recommended."
     return True, ""
-
-
-def ttest(df: pd.DataFrame, column: str, group: str | None = None,
-          mu: float | None = None, paired: bool = False) -> dict[str, Any]:
-    if group:
-        a = _n(df[column])
-        b = _n(df[group])
-        if paired:
-            idx = a.index.intersection(b.index)
-            a, b = a.loc[idx], b.loc[idx]
-            if len(a) < 2 or len(a) != len(b):
-                raise ValueError("Paired test requires matching observations.")
-            res = sps.ttest_rel(a, b)
-            kind = "paired t-test"
-            effect = float(np.mean(a - b) / np.std(a - b)) if np.std(a - b) else 0.0
-        else:
-            if len(a) < 2 or len(b) < 2:
-                raise ValueError("Both groups need at least 2 observations.")
-            res = sps.ttest_ind(a, b, equal_var=False)
-            kind = "independent t-test"
-            pooled = np.sqrt((a.var() + b.var()) / 2)
-            effect = float((a.mean() - b.mean()) / pooled) if pooled else 0.0
-        normal_a, note_a = _normality_note(a)
-        normal_b, note_b = _normality_note(b)
-        interpretation = f"The difference between the two groups is {'statistically significant' if res.pvalue < 0.05 else 'not statistically significant'} (p={res.pvalue:.4f})."
-        if not (normal_a and normal_b):
-            interpretation += " Warning: parametric result; consider Mann-Whitney or Wilcoxon test."
-        return {
-            "test": kind,
-            "statistic": float(res.statistic),
-            "p_value": float(res.pvalue),
-            "sample_size": int(len(a)),
-            "group_sample_sizes": [int(len(a)), int(len(b))],
-            "effect_size": round(effect, 4),
-            "group_means": [float(a.mean()), float(b.mean())],
-            "confidence_level": 0.95,
-            "confidence_interval": _diff_ci(a, b, paired),
-            "assumptions": {"normality": normal_a and normal_b, "notes": [note_a, note_b]},
-            "interpretation": interpretation,
-            "significant": bool(res.pvalue < 0.05),
-        }
-    mu = mu if mu is not None else 0.0
-    res = sps.ttest_1samp(a, mu)
-    normal, note = _normality_note(a)
-    interpretation = f"The sample mean ({a.mean():.3f}) is {'significantly' if res.pvalue < 0.05 else 'not significantly'} different from {mu} (p={res.pvalue:.4f})."
-    return {
-        "test": "one-sample t-test",
-        "statistic": float(res.statistic),
-        "p_value": float(res.pvalue),
-        "sample_size": int(len(a)),
-        "sample_mean": float(a.mean()),
-        "hypothesized_mean": mu,
-        "confidence_level": 0.95,
-        "confidence_interval": _mean_ci(a),
-        "assumptions": {"normality": normal, "notes": [note]},
-        "interpretation": interpretation,
-        "significant": bool(res.pvalue < 0.05),
-    }
-
-
-def _mean_ci(s: pd.Series) -> list[float]:
-    se = s.std(ddof=1) / np.sqrt(len(s))
-    m = s.mean()
-    t = sps.t.ppf(0.975, len(s) - 1)
-    return [round(m - t * se, 4), round(m + t * se, 4)]
-
-
-def _diff_ci(a: pd.Series, b: pd.Series, paired: bool) -> list[float]:
-    diff = a.values - b.values if not paired else (a - b).values
-    se = np.std(diff, ddof=1) / np.sqrt(len(diff))
-    t = sps.t.ppf(0.975, len(diff) - 1)
-    return [round(diff.mean() - t * se, 4), round(diff.mean() + t * se, 4)]
-
 
 def anova(df: pd.DataFrame, value: str, groups: str, **_) -> dict[str, Any]:
     s = _n(df[value])
@@ -176,8 +222,7 @@ def chi_square(df: pd.DataFrame, col_a: str, col_b: str, **_) -> dict[str, Any]:
 
 
 def mann_whitney(df: pd.DataFrame, column: str, group: str, **_) -> dict[str, Any]:
-    a = _n(df[column])
-    b = _n(df[group])
+    a, b = _two_groups(df, column, group)
     res = sps.mannwhitneyu(a, b, alternative="two-sided")
     return {
         "test": "Mann-Whitney U test",
@@ -190,15 +235,13 @@ def mann_whitney(df: pd.DataFrame, column: str, group: str, **_) -> dict[str, An
 
 
 def wilcoxon(df: pd.DataFrame, column: str, group: str, **_) -> dict[str, Any]:
-    a = _n(df[column])
-    b = _n(df[group])
-    idx = a.index.intersection(b.index)
-    res = sps.wilcoxon(a.loc[idx], b.loc[idx])
+    a, b = _two_groups(df, column, group, paired=True)
+    res = sps.wilcoxon(a.values, b.values)
     return {
         "test": "Wilcoxon signed-rank test",
         "statistic": float(res.statistic),
         "p_value": float(res.pvalue),
-        "sample_size": int(len(idx)),
+        "sample_size": int(len(a)),
         "interpretation": "Paired values differ significantly." if res.pvalue < 0.05 else "No significant difference in paired values.",
         "significant": bool(res.pvalue < 0.05),
     }
@@ -292,6 +335,8 @@ def linear_regression(df: pd.DataFrame, target: str, features: list[str]) -> dic
         beta, *_ = np.linalg.lstsq(Xd, ym, rcond=None)
     except np.linalg.LinAlgError as exc:
         raise ValueError("Singular matrix; features may be collinear.") from exc
+    if np.linalg.matrix_rank(Xd) < Xd.shape[1]:
+        raise ValueError("Singular design matrix; features may be collinear.")
     pred = Xd @ beta
     resid = ym - pred
     n, k = Xd.shape
@@ -303,7 +348,10 @@ def linear_regression(df: pd.DataFrame, target: str, features: list[str]) -> dic
     mae = float(np.abs(resid).mean())
     dof = n - k
     sigma2 = sse / dof if dof > 0 else 0
-    cov = sigma2 * np.linalg.inv(Xd.T @ Xd)
+    try:
+        cov = sigma2 * np.linalg.inv(Xd.T @ Xd)
+    except np.linalg.LinAlgError as exc:
+        raise ValueError("Singular design matrix; features may be collinear.") from exc
     se = np.sqrt(np.diag(cov))
     tstats = beta / se
     from scipy import stats as sps

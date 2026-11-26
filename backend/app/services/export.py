@@ -223,6 +223,16 @@ def _pdf_block(pdf: "FPDF", html: str) -> None:
             pdf.multi_cell(page_w, 7, text)
 
 
+def export_dataset(df: pd.DataFrame, fmt: str = "csv") -> tuple[Path, str]:
+    """Export a dataset DataFrame to file."""
+    return export_dataframe(df, fmt)
+
+
+def export_query(columns: list[str], rows: list[list[Any]], fmt: str = "csv") -> tuple[Path, str]:
+    """Export SQL query results to file."""
+    return export_sql_result(columns, rows, fmt)
+
+
 def _plain_text(html: str) -> str:
     import re
     text = re.sub(r"<[^>]+>", "", html)

@@ -28,7 +28,7 @@ export default function Settings() {
   const saveProfile = async () => {
     setBusy(true);
     try {
-      const res = await api<{ user: UserType }>('/api/auth/me', { method: 'PATCH', body: { name: name || undefined, email: email || undefined } });
+      const res = await api<{ user: UserType }>('/users/me', { method: 'PATCH', body: { name: name || undefined, email: email || undefined } });
       setUser(res.user);
       toast('Profile updated', 'Your details were saved.', 'success');
     } catch (e) {

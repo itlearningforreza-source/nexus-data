@@ -15,7 +15,7 @@ from app.services import stats as stats_service
 
 logger = logging.getLogger("nexus")
 
-router = APIRouter(prefix="/api/statistics", tags=["statistics"])
+router = APIRouter(prefix="/statistics", tags=["statistics"])
 
 
 @router.get("/descriptive")
@@ -84,11 +84,12 @@ def time_series(dataset_id: str, date_col: str, value_col: str, freq: str = "D",
 
 @router.get("/history")
 def history(dataset_id: str, user=Depends(get_current_user), db: Session = Depends(get_db)):
+    get_dataset_for_user(db, dataset_id, user.id)  # tenant check
     analyses = db.query(Analysis).filter(Analysis.dataset_id == dataset_id).order_by(Analysis.created_at.desc()).limit(50).all()
     return {"analyses": [{"id": a.id, "kind": a.kind, "created_at": a.created_at.isoformat() if a.created_at else None} for a in analyses]}
 
 
-ML_ROUTER = APIRouter(prefix="/api/ml", tags=["machine-learning"])
+ML_ROUTER = APIRouter(prefix="/ml", tags=["machine-learning"])
 
 
 @ML_ROUTER.post("/train")
@@ -125,9 +126,16 @@ def train(dataset_id: str, payload: MLRequest,
 
 @ML_ROUTER.get("/models")
 def models(dataset_id: str | None = None, user=Depends(get_current_user), db: Session = Depends(get_db)):
+    from app.models import Dataset, Project
     q = db.query(MLModel).order_by(MLModel.created_at.desc())
     if dataset_id:
+        get_dataset_for_user(db, dataset_id, user.id)  # tenant check
         q = q.filter(MLModel.dataset_id == dataset_id)
+    else:
+        # Tenant isolation: only models on datasets owned by the user.
+        q = q.join(Dataset, MLModel.dataset_id == Dataset.id).join(Project, Dataset.project_id == Project.id).filter(
+            (Project.owner_id == user.id) | (Project.owner_id.is_(None))
+        )
     models = q.limit(100).all()
     return {"models": [{"id": m.id, "name": m.name, "task": m.task, "target": m.target,
                         "metrics": m.metrics, "feature_importance": m.feature_importance[:10],

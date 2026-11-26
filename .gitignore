@@ -10,6 +10,16 @@ build/
 .env.local
 .env.*.local
 
+# Python bytecode (tracked copies were untracked in remediation)
+__pycache__/
+*.pyc
+
+# Dev SQLite database (created by tests/dev runs; user data lives in backend/nexus.db)
+backend/nexus.db
+data/cache/
+data/storage/
+data/exports/
+
 # IDE
 .idea/
 .vscode/

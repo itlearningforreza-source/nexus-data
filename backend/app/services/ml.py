@@ -38,7 +38,7 @@ REGRESSORS = {
     "ridge": lambda: Ridge(alpha=1.0),
     "lasso": lambda: Lasso(alpha=0.1, max_iter=20000),
     "elasticnet": lambda: ElasticNet(alpha=0.1, l1_ratio=0.5, max_iter=20000),
-    "random_forest": lambda: RandomForestRegressor(n_estimators=100, random_state=42, n_jobs=-1),
+    "random_forest": lambda: RandomForestRegressor(n_estimators=100, random_state=42, n_jobs=1),
     "gradient_boosting": lambda: GradientBoostingRegressor(random_state=42),
     "hist_gradient_boosting": lambda: HistGradientBoostingRegressor(random_state=42),
     "knn": lambda: KNeighborsRegressor(),
@@ -47,7 +47,7 @@ REGRESSORS = {
 
 CLASSIFIERS = {
     "logistic_regression": lambda: LogisticRegression(max_iter=2000, random_state=42),
-    "random_forest": lambda: RandomForestClassifier(n_estimators=100, random_state=42, n_jobs=-1),
+    "random_forest": lambda: RandomForestClassifier(n_estimators=100, random_state=42, n_jobs=1),
     "gradient_boosting": lambda: GradientBoostingClassifier(random_state=42),
     "hist_gradient_boosting": lambda: HistGradientBoostingClassifier(random_state=42),
     "knn": lambda: KNeighborsClassifier(),
@@ -58,13 +58,12 @@ CLASSIFIERS = {
 def _prepare_xy(df: pd.DataFrame, target: str, features: list[str], task: str):
     X = df[features].copy()
     y = df[target].copy()
-    if task == "classification":
-        le = LabelEncoder()
-        y = le.fit_transform(y.astype(str))
-        y = pd.Series(y, index=df.index)
-    else:
-        try_count = 0
     return X, y
+
+
+def _safe_label_transform(le: LabelEncoder, y):
+    mapping = {c: i for i, c in enumerate(le.classes_)}
+    return pd.Series([mapping.get(v, -1) for v in y], index=y.index).astype(int)
 
 
 def _build_preprocessor(features: list[str], df: pd.DataFrame) -> ColumnTransformer:
@@ -140,11 +139,26 @@ def run_ml(df: pd.DataFrame, *, target: str, features: list[str] | None = None,
     if len(X) < 10:
         raise ValidationError("Too few clean observations to train a model (need ≥ 10).")
 
+    # Split BEFORE fitting any encoder/preprocessor on labels (no data leakage).
+    stratify = y_raw.astype(str) if infer_task == "classification" else None
     X_train, X_test, y_train, y_test = train_test_split(
-        X, y_raw, test_size=test_size, random_state=random_state, stratify=y_raw if infer_task == "classification" else None
+        X, y_raw, test_size=test_size, random_state=random_state, stratify=stratify
     )
 
-    pre = _build_preprocessor(features, df)
+    if infer_task == "classification":
+        # Fit LabelEncoder on training labels only; transform test labels with
+        # the training mapping. Unknown test classes cannot occur (stratified),
+        # but we defensively encode only seen classes.
+        le = LabelEncoder()
+        y_train = pd.Series(le.fit_transform(y_train.astype(str)), index=y_train.index)
+        known = set(le.classes_)
+        # map test labels; unseen -> keep as-is would break; filter nothing,
+        # sklearn transform raises. Use a safe transform:
+        y_test = _safe_label_transform(le, y_test.astype(str))
+    # NOTE: preprocessing (imputation/scaling/one-hot) is fitted inside each
+    # sklearn Pipeline on X_train only (pipe.fit(X_train, ...)); no test leakage.
+
+    pre = _build_preprocessor(features, X_train)
     algorithms = algorithms or (list(CLASSIFIERS) if infer_task == "classification" else list(REGRESSORS))
     algorithms = [a for a in algorithms if a in (CLASSIFIERS if infer_task == "classification" else REGRESSORS)][:8]
 

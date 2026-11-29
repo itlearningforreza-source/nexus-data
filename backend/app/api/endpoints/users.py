@@ -7,7 +7,6 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
 from app.core.database import get_db
 from app.models import User
-from app.schemas import ProjectCreate, ProjectUpdate
 from app.models import Project
 from app.core.errors import NotFoundError
 
@@ -40,21 +39,7 @@ def _u(u: User) -> dict:
             "created_at": u.created_at.isoformat() if u.created_at else None}
 
 
-@router.get("/projects")
-def list_user_projects(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    projects = db.query(Project).filter(Project.is_archived == False).all()
-    return {"projects": [_p(p) for p in projects]}
-
-
-@router.post("/projects")
-def create_project(payload: ProjectCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    p = Project(name=payload.name.strip(), description=payload.description, owner_id=user.id)
-    db.add(p)
-    db.commit()
-    db.refresh(p)
-    return {"project": _p(p)}
-
-
+# Project creation/listing lives in /projects (single source of truth).
 def _p(p: Project) -> dict:
     return {
         "id": p.id, "name": p.name, "description": p.description,

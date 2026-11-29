@@ -1,0 +1,35 @@
+feat: Complete Phase 0-2 remediation - Security, Architecture, Testing
+
+## Phase 0 - Critical Security Fixes
+- Removed hardcoded secrets from docker-compose.yml
+- Added strict config validation in config.py (required secrets, CORS validation)
+- Implemented API versioning (/api/v1/)
+- Added health endpoints (/health, /ready, /live)
+- Stricter SQL validation with allow-list + deny-list
+- Added Redis support for distributed rate limiting
+
+## Phase 1 - Foundation Architecture
+- Complete job lifecycle (QUEUED->RUNNING->COMPLETED/FAILED/CANCELLED)
+- Atomic job claiming with SELECT FOR UPDATE SKIP LOCKED
+- Exponential backoff retry with idempotency keys
+- Alembic migrations for all 25+ tables
+- Production Docker configs (gunicorn, non-root, nginx with security headers)
+
+## Phase 2 - Statistical + ML Validation (NEW)
+- 29 statistical validation tests against SciPy/NumPy
+- 23 ML validation tests against scikit-learn
+- Statistical: descriptive, t-tests, ANOVA, correlation, non-parametric, regression
+- ML: classification, regression, clustering, anomaly detection, feature importance
+
+## Frontend & Formula Engine
+- Complete Spreadsheet.tsx rewrite with proper JSX
+- Fixed parser EOF handling, division by zero, % operator
+- Added $ support for absolute references
+- Fixed _a1_to_coords to handle $ prefixes
+- Fixed FormulaEngine to catch FormulaError
+
+## Test Results
+- 213 backend tests passing (158 original + 29 stats + 23 ML + 15 formula)
+- Frontend builds successfully (460kB JS, 31kB CSS)
+- Database migrations working
+- Health endpoints operational

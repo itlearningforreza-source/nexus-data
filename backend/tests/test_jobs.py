@@ -176,13 +176,14 @@ def test_request_cancel(db):
 
 
 # ── Timeouts & recovery ─────────────────────────────────────────────────────
-def test_enforce_job_timeouts_fails_expired_running_job(db):
+def test_enforce_job_timeouts_marks_expired_running_job_timed_out(db):
     job = _create(db, metadata=JobMetadata(timeout=60.0))
     claim_next_job(db, "w", 1)
     job.started_at = datetime.utcnow() - timedelta(seconds=120)
     db.commit()
     assert enforce_job_timeouts(db) == 1
-    assert job.status == JobStatus.FAILED
+    # A job exceeding its timeout is TIMED_OUT, distinct from FAILED.
+    assert job.status == JobStatus.TIMED_OUT
     assert job.completed_at is not None
 
 

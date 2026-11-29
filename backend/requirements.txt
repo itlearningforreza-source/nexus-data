@@ -36,3 +36,4 @@ reportlab>=4.0
 networkx>=3.2
 patsy>=0.5
 linearmodels>=4.26
+gunicorn>=22.0

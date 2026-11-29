@@ -29,7 +29,7 @@ export const features = {
   },
 
   users: {
-    projects: () => api<{ projects: ProjectItem[] }>('/users/projects').then((r) => r.projects),
+    projects: () => api<{ projects: ProjectItem[] }>('/projects').then((r) => r.projects),
     update: (body: Partial<{ name: string; avatar_color: string }>) =>
       api<{ user: User }>('/users/me', { method: 'PATCH', body }).then((r) => r.user),
   },
@@ -121,7 +121,7 @@ export const features = {
       ).then((r) => r.result),
     timeSeries: (datasetId: string, dateColumn: string, valueColumn: string, window = 7) =>
       api<{ result: TimeSeriesResult }>(
-        `/statistics/time-series?dataset_id=${datasetId}&date_column=${encodeURIComponent(dateColumn)}&value_column=${encodeURIComponent(valueColumn)}&window=${window}`,
+        `/statistics/time-series?dataset_id=${datasetId}&date_col=${encodeURIComponent(dateColumn)}&value_col=${encodeURIComponent(valueColumn)}&window=${window}`,
       ).then((r) => r.result),
     history: (datasetId: string) =>
       api<{ analyses: { id: string; kind: string; created_at: string }[] }>(`/statistics/history?dataset_id=${datasetId}`).then((r) => r.analyses),
@@ -164,7 +164,7 @@ export const features = {
     update: (id: string, body: Partial<{ name: string; description: string; sections: unknown[]; template: string }>) =>
       api<{ report: ReportItem }>(`/reports/${id}`, { method: 'PATCH', body }).then((r) => r.report),
     previewHtml: (id: string) => api<{ html: string }>(`/reports/${id}/preview`, { method: 'POST' }).then((r) => r.html),
-    export: (id: string, format: 'html' | 'pdf' | 'markdown' | 'docx') =>
+    export: (id: string, format: 'html' | 'pdf') =>
       api<{ file: string; url: string; format: string }>(`/reports/${id}/export?format=${format}`, { method: 'POST' }),
     remove: (id: string) => api<{ ok: boolean }>(`/reports/${id}`, { method: 'DELETE' }),
     list: () => api<{ reports: ReportItem[] }>('/reports').then((r) => r.reports),
@@ -190,7 +190,7 @@ export const features = {
   },
 
   search: {
-    all: (q: string) => api<{ results: SearchResult }>(`/search?q=${encodeURIComponent(q)}`).then((r) => r.results),
+    all: (q: string) => api<SearchResult>(`/search?q=${encodeURIComponent(q)}`),
   },
 
   spreadsheet: {

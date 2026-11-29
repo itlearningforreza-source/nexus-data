@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import re
 from typing import Any
 
@@ -69,9 +70,8 @@ def apply_step(df: pd.DataFrame, step: dict[str, Any]) -> pd.DataFrame:
     elif op == "calculate":
         column = params.get("column", "calculated")
         expr = params.get("expression", "")
-        expr = _rewrite_expr(expr)
         out = df.copy()
-        out[column] = out.eval(expr)
+        out[column] = safe_arithmetic(df, expr)
     elif op == "aggregate":
         group_by = params.get("group_by", [])
         agg = params.get("aggregations", []) if params.get("aggregations") else [{"column": params.get("aggregate"), "func": params.get("func", "sum"), "alias": params.get("alias")}]
@@ -202,13 +202,66 @@ def _flatten_pivot(col) -> str:
     return str(col)
 
 
-def _rewrite_expr(expr: str) -> str:
-    """Rewrite Python-style arithmetic into pandas eval syntax."""
-    expr = expr.strip()
+_ALLOWED_BINOPS = {
+    ast.Add: lambda a, b: a + b,
+    ast.Sub: lambda a, b: a - b,
+    ast.Mult: lambda a, b: a * b,
+    ast.Div: lambda a, b: a / b,
+    ast.Mod: lambda a, b: a % b,
+    ast.Pow: lambda a, b: a ** b,
+}
+_ALLOWED_UNARY = {ast.UAdd: lambda a: a, ast.USub: lambda a: -a}
+
+
+def safe_arithmetic(df: pd.DataFrame, expr: str):
+    """Evaluate a restricted arithmetic expression against DataFrame columns.
+
+    NO eval()/exec(). Only numeric constants, column names, + - * / % ** and
+    parentheses are allowed. Column references resolve to numeric Series.
+    """
+    expr = (expr or "").strip()
     if not expr:
         raise ValidationError("Expression cannot be empty.")
-    expr = re.sub(r"\bMath\.(pow|sqrt|log|abs)\b", r"np.\1", expr)
-    expr = re.sub(r"\bnp\.log\b", "np.log", expr)
-    expr = re.sub(r"\bMath\b", "np", expr)
-    expr = re.sub(r"\*\*", "^", expr)
-    return expr
+    if len(expr) > 2000:
+        raise ValidationError("Expression too long.")
+    try:
+        tree = ast.parse(expr, mode="eval")
+    except SyntaxError as exc:
+        raise ValidationError(f"Invalid expression: {exc.msg}") from exc
+
+    def _eval(node):
+        if isinstance(node, ast.Expression):
+            return _eval(node.body)
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, bool):
+                raise ValidationError("Boolean constants are not allowed.")
+            if isinstance(node.value, (int, float)):
+                return node.value
+            raise ValidationError("Only numeric constants are allowed.")
+        if isinstance(node, ast.Name):
+            name = node.id
+            if name not in df.columns:
+                raise ValidationError(f"Unknown column '{name}'.")
+            return pd.to_numeric(df[name], errors="coerce")
+        if isinstance(node, ast.BinOp):
+            op_type = type(node.op)
+            if op_type not in _ALLOWED_BINOPS:
+                raise ValidationError(f"Operator {op_type.__name__} is not allowed.")
+            left = _eval(node.left)
+            right = _eval(node.right)
+            try:
+                return _ALLOWED_BINOPS[op_type](left, right)
+            except ZeroDivisionError:
+                return float("nan")
+        if isinstance(node, ast.UnaryOp):
+            op_type = type(node.op)
+            if op_type not in _ALLOWED_UNARY:
+                raise ValidationError(f"Unary operator {op_type.__name__} is not allowed.")
+            return _ALLOWED_UNARY[op_type](_eval(node.operand))
+        raise ValidationError(f"Expression element {type(node).__name__} is not allowed.")
+
+    result = _eval(tree)
+    if isinstance(result, pd.Series):
+        return result
+    # scalar result broadcast to frame length
+    return pd.Series([result] * len(df), index=df.index)

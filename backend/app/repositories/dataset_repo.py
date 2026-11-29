@@ -9,20 +9,29 @@ from app.core.database import SessionLocal
 
 
 def get_project_for_user(db: Session, project_id: str, user_id: int | None) -> Project:
+    """Return a project the user owns. Strict tenant isolation.
+
+    Raises NotFoundError if absent and ForbiddenError if not owned. We require
+    an explicit matching owner; ownerless (NULL) projects are not accessible.
+    """
     project = db.query(Project).filter(Project.id == project_id, Project.is_archived == False).first()
     if not project:
         raise NotFoundError("Project not found.")
-    if project.owner_id and user_id and project.owner_id != user_id:
+    if user_id is None or project.owner_id != user_id:
+        # Do not leak existence across tenants.
         raise ForbiddenError("You do not have access to this project.")
     return project
 
 
 def get_dataset_for_user(db: Session, dataset_id: str, user_id: int | None) -> Dataset:
+    """Return a dataset whose project is owned by the user. Strict tenant isolation."""
     dataset = db.query(Dataset).filter(Dataset.id == dataset_id).first()
     if not dataset:
         raise NotFoundError("Dataset not found.")
     project = db.query(Project).filter(Project.id == dataset.project_id).first()
-    if project and project.owner_id and user_id and project.owner_id != user_id:
+    if not project:
+        raise NotFoundError("Dataset not found.")
+    if user_id is None or project.owner_id != user_id:
         raise ForbiddenError("You do not have access to this dataset.")
     return dataset
 

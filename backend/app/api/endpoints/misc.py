@@ -25,30 +25,42 @@ router = APIRouter(tags=["search-jobs-export"])
 # ── Global Search ─────────────────────────────────────────────────────────
 @router.get("/search")
 def global_search(q: str = "", user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """Search across resources owned by the current user only (tenant isolation)."""
     query = (q or "").strip().lower()
     results = {"projects": [], "datasets": [], "charts": [], "dashboards": [], "reports": [],
                "queries": [], "notebooks": [], "columns": []}
-    if query:
-        def _lk(term):
-            return f"%{term}%"
-        for p in db.query(Project).filter(Project.name.ilike(_lk(query))).limit(10):
+    if not query:
+        return results
+    def _lk(term):
+        return f"%{term}%"
+    # owned projects
+    owned = db.query(Project).filter(Project.owner_id == user.id).all()
+    owned_ids = [p.id for p in owned]
+    for p in owned:
+        if query in p.name.lower():
             results["projects"].append({"id": p.id, "name": p.name, "description": p.description, "type": "project"})
-        for d in db.query(Dataset).filter(Dataset.name.ilike(_lk(query))).limit(10):
-            results["datasets"].append(dataset_dict(d) | {"type": "dataset"})
-        for c in db.query(Chart).filter(Chart.name.ilike(_lk(query))).limit(10):
-            results["charts"].append({"id": c.id, "name": c.name, "type": "chart", "chart_type": c.chart_type, "dataset_id": c.dataset_id})
-        for d in db.query(Dashboard).filter(Dashboard.name.ilike(_lk(query))).limit(10):
-            results["dashboards"].append({"id": d.id, "name": d.name, "type": "dashboard"})
-        for r in db.query(Report).filter(Report.name.ilike(_lk(query))).limit(10):
-            results["reports"].append({"id": r.id, "name": r.name, "type": "report"})
-        for n in db.query(Notebook).filter(Notebook.name.ilike(_lk(query))).limit(10):
-            results["notebooks"].append({"id": n.id, "name": n.name, "type": "notebook"})
-        for q2 in db.query(Query).filter(Query.sql.ilike(_lk(query)), Query.is_saved == True).limit(10):
-            results["queries"].append({"id": q2.id, "name": q2.name, "sql": q2.sql[:80], "type": "query"})
-        from app.models import DatasetColumn
-        for dc in db.query(DatasetColumn).filter(DatasetColumn.name.ilike(_lk(query))).limit(20):
-            ds = db.query(Dataset).filter(Dataset.id == dc.dataset_id).first()
-            results["columns"].append({"dataset_id": dc.dataset_id, "dataset_name": ds.name if ds else "",
+    if not owned_ids:
+        return results
+    like = _lk(query)
+    for d in db.query(Dataset).filter(Dataset.project_id.in_(owned_ids), Dataset.name.ilike(like)).limit(10):
+        results["datasets"].append(dataset_dict(d) | {"type": "dataset"})
+    for c in db.query(Chart).filter(Chart.project_id.in_(owned_ids), Chart.name.ilike(like)).limit(10):
+        results["charts"].append({"id": c.id, "name": c.name, "type": "chart", "chart_type": c.chart_type, "dataset_id": c.dataset_id})
+    for d in db.query(Dashboard).filter(Dashboard.project_id.in_(owned_ids), Dashboard.name.ilike(like)).limit(10):
+        results["dashboards"].append({"id": d.id, "name": d.name, "type": "dashboard"})
+    for r in db.query(Report).filter(Report.project_id.in_(owned_ids), Report.name.ilike(like)).limit(10):
+        results["reports"].append({"id": r.id, "name": r.name, "type": "report"})
+    for n in db.query(Notebook).filter(Notebook.project_id.in_(owned_ids), Notebook.name.ilike(like)).limit(10):
+        results["notebooks"].append({"id": n.id, "name": n.name, "type": "notebook"})
+    for q2 in db.query(Query).filter(Query.user_id == user.id, Query.sql.ilike(like), Query.is_saved == True).limit(10):
+        results["queries"].append({"id": q2.id, "name": q2.name, "sql": q2.sql[:80], "type": "query"})
+    from app.models import DatasetColumn
+    owned_datasets = db.query(Dataset.id, Dataset.name).filter(Dataset.project_id.in_(owned_ids)).all()
+    ds_name = {d.id: d.name for d in owned_datasets}
+    owned_ds_ids = list(ds_name.keys())
+    if owned_ds_ids:
+        for dc in db.query(DatasetColumn).filter(DatasetColumn.dataset_id.in_(owned_ds_ids), DatasetColumn.name.ilike(like)).limit(20):
+            results["columns"].append({"dataset_id": dc.dataset_id, "dataset_name": ds_name.get(dc.dataset_id, ""),
                                        "name": dc.name, "type": "column"})
     return results
 
@@ -61,27 +73,35 @@ def export_data(payload: ExportRequest, user=Depends(get_current_user), db: Sess
         df = load_dataset_df(ds)
         if payload.limit and len(df) > payload.limit:
             df = df.head(payload.limit)
-        path, fname = export_service.export_dataframe(df, payload.format)
+        path, fname = export_service.export_dataframe(df, payload.format, user_id=user.id)
     elif payload.sql and payload.project_id:
         from app.services import sql_engine
+        from app.repositories.dataset_repo import get_project_for_user
         from app.models import Dataset
+        get_project_for_user(db, payload.project_id, user.id)  # tenant check
         tables = {}
         for d in db.query(Dataset).filter(Dataset.project_id == payload.project_id).all():
             tables[d.name] = load_dataset_df(d)
             tables[d.id] = tables[d.name]
         result = sql_engine.execute_sql(payload.sql, tables, limit=payload.limit)
-        path, fname = export_service.export_sql_result(result.columns, result.rows, payload.format)
+        path, fname = export_service.export_sql_result(result.columns, result.rows, payload.format, user_id=user.id)
     else:
         raise NotFoundError("Provide dataset_id or sql + project_id to export.")
-    return {"file": fname, "url": f"/api/export/download/{fname}", "format": payload.format}
+    return {"file": fname, "url": f"/api/v1/export/download/{fname}", "format": payload.format}
 
 
 @router.get("/export/download/{fname}")
 def download_export(fname: str, user=Depends(get_current_user)):
-    path = Path(settings.export_dir) / Path(fname).name
-    if not path.exists():
+    # Per-user export directory; basename prevents path traversal; no cross-user access.
+    safe = Path(fname).name
+    if safe != fname or not safe:
         raise NotFoundError("Export file not found or expired.")
-    return FileResponse(path, filename=fname)
+    base = Path(settings.export_dir)
+    user_dir = base / str(user.id)
+    candidate = user_dir / safe
+    if candidate.exists():
+        return FileResponse(candidate, filename=safe)
+    raise NotFoundError("Export file not found or expired.")
 
 
 # ── Jobs ──────────────────────────────────────────────────────────────────

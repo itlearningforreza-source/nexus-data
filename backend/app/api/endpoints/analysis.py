@@ -134,7 +134,7 @@ def models(dataset_id: str | None = None, user=Depends(get_current_user), db: Se
     else:
         # Tenant isolation: only models on datasets owned by the user.
         q = q.join(Dataset, MLModel.dataset_id == Dataset.id).join(Project, Dataset.project_id == Project.id).filter(
-            (Project.owner_id == user.id) | (Project.owner_id.is_(None))
+            Project.owner_id == user.id
         )
     models = q.limit(100).all()
     return {"models": [{"id": m.id, "name": m.name, "task": m.task, "target": m.target,
@@ -144,5 +144,5 @@ def models(dataset_id: str | None = None, user=Depends(get_current_user), db: Se
 
 
 @ML_ROUTER.get("/tasks")
-def tasks_info():
+def tasks_info(user=Depends(get_current_user)):
     return {"tasks": {k: {"models": v["models"], "metrics": v["metrics"]} for k, v in ml_service.TASKS.items()}}

@@ -35,20 +35,10 @@ from .execution_engine import (
     ExecutionEngine, EngineType, ExecutionMode, DatasetRef, QueryPlan,
     execution_engine, engine_context, create_dataset_ref,
 )
-try:
-    from .formula_engine import (
-        FormulaEngine, FormulaParser, FormulaRegistry, Workbook, Sheet,
-        FormulaError, FormulaContext, ASTNode, NodeType, FunctionHandler,
-    )
-except ImportError:
-    # formula_engine.py is empty in this working tree (in-progress refactor).
-    # Degrade gracefully: spreadsheet endpoints will return a clean error.
-    import logging as _logging
-    _logging.getLogger("nexus").warning(
-        "app.services.formula_engine is unavailable; spreadsheet endpoints disabled"
-    )
-    FormulaEngine = FormulaParser = FormulaRegistry = Workbook = Sheet = None
-    FormulaError = FormulaContext = ASTNode = NodeType = FunctionHandler = None
+from .formula_engine import (
+    FormulaEngine, FormulaParser, FormulaRegistry, Workbook, Sheet,
+    FormulaError, FormulaContext, ASTNode, NodeType, FunctionHandler,
+)
 
 # from .econometrics import (
 #     EconometricEngine, PanelEngine, TimeSeriesEngine, CausalInferenceEngine,

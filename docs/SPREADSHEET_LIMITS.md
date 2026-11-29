@@ -1,29 +1,43 @@
 # Spreadsheet Limits
 
-The spreadsheet module (`app/services/formula_engine.py`, `app/api/endpoints/spreadsheet.py`, `frontend/src/components/dataset/Spreadsheet.tsx`) supports a subset of Excel/LibreOffice semantics.
+The spreadsheet module (`app/services/formula_engine.py`, `app/api/endpoints/spreadsheet.py`,
+`frontend/src/components/dataset/Spreadsheet.tsx`) implements a **subset** of Excel-compatible
+semantics. It is **not** a full Excel/LibreOffice replacement.
 
-> Status: implemented (formula engine + UI) but coverage limited (see [docs/REMAINING_WORK.md](REMAINING_WORK.md)).
+## What is implemented
 
-## Implemented formulas
+- AST-based recursive-descent parser. **`eval()`/`exec()` are never used.**
+- Cell references: `A1`, `$A$1`, `$A1`, `A$1`, `A1:B2`, `Sheet2!A1`, `'Sheet Name'!A1`, full-column `A:A`, full-row `1:1`.
+- Operators: `+ - * / ^ & = <> < > <= >=`, unary `+`/`-`, postfix `%`, array literal `{1,2,3}`.
+- Circular-reference detection (`#REF!` / `#CIRC!`), error propagation (`#DIV/0!`, `#N/A`, `#NAME?`, `#REF!`, `#VALUE!`, `#NUM!`, `#CALC!`), `IFERROR`, `IFNA`.
+- Dependency graph (`get_dependencies`, `get_dependents`), `recalculate`, `recalculate` returns `{"Sheet!A1": value}`.
+- Named ranges (`create_named_range`, `list_named_ranges`); named ranges are stored per workbook.
 
-See `formula_engine.py` — priority subset:
+## Supported functions
 
-`SUM, AVERAGE, COUNT, COUNTA, MIN, MAX, IF, IFS, AND, OR, NOT, IFERROR, SUMIF, SUMIFS, COUNTIF, COUNTIFS, AVERAGEIF, VLOOKUP, XLOOKUP, INDEX, MATCH, FILTER, SORT, UNIQUE, SEQUENCE, ROUND, ABS, SQRT, POWER, LOG, EXP, DATE, YEAR, MONTH, DAY, TODAY, TEXT, CONCAT, LEFT, RIGHT, MID, LEN, TRIM`
+```
+ABS AND AVERAGE AVERAGEIF CONCAT CONCATENATE CORREL COUNT COUNTA COUNTIF
+DATE DAY EOMONTH EXP FALSE HLOOKUP IF IFERROR IFNA INDEX INDIRECT INTERCEPT
+LEFT LEN LN LOG LOG10 LOWER MATCH MAX MID MIN MONTH NOT NOW OR PERCENTILE
+PI POWER PROPER QUARTILE RIGHT ROUND ROUNDDOWN ROUNDUP SLOPE SQRT STDEV
+STDEV.P STDEV.S SUM SUMIF TEXT TODAY TRIM TRUE UPPER VAR VAR.P VLOOKUP WEEKDAY YEAR
+```
 
-## Known behavioral differences (not documented as Excel-compatible)
+See `GET /api/v1/spreadsheet/functions` for live metadata. `ROUND` rounds half **away from zero** (Excel-compatible), not banker's rounding.
 
-- `VLOOKUP` is approximate-match by default (Excel default); exact mode is opt-in.
-- `DATE` returns serial numbers in some contexts vs dates elsewhere — reconcile via `TEXT`/`DATEVALUE`.
-- `TODAY` is evaluated at read time (no recalculation until requested).
-- Floating-point: `round` uses banker's rounding in some cases (Excel uses half-up).
-- Array functions (`FILTER`, `SORT`, `UNIQUE`) require dynamic-array semantics — chained operations return flattened results.
+## NOT implemented (honest gaps)
 
-## Planned (Tracked)
+- No `SUMIFS`, `COUNTIFS`, `XLOOKUP`, `FILTER`, `SORT`, `UNIQUE`, `SEQUENCE`, `IFS`, `SWITCH`, `CHOOSE`, `OFFSET`, `INDIRECT` range rewriting, `LET`, `LAMBDA`.
+- No array spilling into adjacent cells; array results are returned as lists / require array-aware consumers.
+- No `VLOOKUP`/`HLOOKUP` fuzzy string matching; approximate match assumes ascending numeric order.
+- `DATE` normalizes out-of-range month/day (e.g. `DATE(2024,13,1)` -> Jan 1 2025); no `DATEVALUE`/`TIMEVALUE`.
+- `TODAY`/`NOW` evaluate at call time; no automatic volatile recalculation.
+- `TEXT` supports a small subset of format codes.
+- No macros, no external workbook references, no named-formula scoping, no iterative calculation.
+- Workbooks are kept in-process (`_workbooks`); not persisted to the database/XLSX and not shared across workers. (Documented limitation.)
+- `MATCH` `match_type` 1/-1 assumes sorted input.
 
-- Validation tests against LibreOffice/Excel reference implementations where feasible.
-- `SPREADSHEET_LIMITS.md` will track all gaps when expanded.
+## Security
 
-## Limits
-
-- Workbooks are stored as JSON cell matrices in the DB (`notebook`-style) — not the XLSX container format.
-- No macro support, external references, or named formula scoping.
+Formulas are parsed to an AST and evaluated by a safe interpreter; unknown functions raise `#NAME?`.
+No arbitrary code execution. Resource limits should still be applied at the API layer.

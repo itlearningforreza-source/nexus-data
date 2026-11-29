@@ -1,35 +1,28 @@
-# Remaining Work
+# Remaining Work / Known Limitations (honest)
 
-Honest list of items not completed, with severity and dependency. Everything here is tracked; the mission's Phase 18 (docs) is done for the required files (README, ARCHITECTURE, SECURITY, DATABASE_SCHEMA, API_DOCUMENTATION, DATA_ENGINE, STATISTICAL_METHODS, TESTING, TROUBLESHOOTING, CHANGELOG, ROADMAP, CONTRIBUTING).
+See the machine-verified test suite for what is checked. Nothing below is claimed as complete.
 
-## Critical
+## Core
 
-- [ ] **Full econometrics/causal validation suite** (`tests/test_econometrics.py`): property-based tests for OLS against `statsmodels.OLS`, DiD staggered adoption, RDD validation, threats-to-validity docs per method.
-- [ ] **ML evaluation extras**: confusion matrix/ROC-AUC/PR-AUC/learning-curve generation (functions implemented in `app/services/ml.py`? verify) — export to CSV/PNG.
-- [ ] **AI Analyst**: cost monitoring, provider abstraction verification (OpenAI/Anthropic), prompt-injection tests, sensitive-data redaction tests, graceful fallback when AI unavailable.
+- **Notebook sandbox is best-effort, NOT a hard security boundary.** Server-side Python is executed in a restricted subprocess (curated builtins, blocked `__import__`/`open`/dunder/file-I/O, no secrets in env, temp cwd, timeout). A determined attacker who can run notebook cells on a shared host should not be trusted; run notebooks in an isolated container/namespace for multi-tenant production. The feature is gated behind authentication + tenant isolation.
+- **In-process state:** spreadsheet workbooks (`_workbooks`) and revoked-token set are in-memory per process; not persisted/shared. Logout invalidation is per-process. Use a single worker or a shared store for production multi-worker.
+- **Password reset:** NOT IMPLEMENTED (no email infrastructure in this repo). `change-password` (with current password) is implemented. Account deletion: NOT IMPLEMENTED.
+- **Refresh tokens:** NOT IMPLEMENTED. Single 7-day access token (configurable `ACCESS_TOKEN_EXPIRE_MINUTES`) + revocation on logout (in-memory). 
+- **Organization/team RBAC:** models exist (`Organization`, `OrganizationUser`, roles) but server-side permission checks currently rely on per-resource `owner_id`; no multi-user sharing UI. Tenant isolation enforced server-side.
+- **CSRF:** double-submit cookie implemented; bearer-token API clients exempt. `CSRF_SECRET` required in production.
 
-## High
+## Econometrics / ML / Quant
 
-- [ ] **Frontend advanced modules polish** (StatsPanel/MLPanel/Spreadsheet UX): keyboard shortcuts, undo/redo (spreadsheet), saved-chart preview thumbnails.
-- [ ] **Spreadsheet parity**: implement SUMIFS, XLOOKUP, FILTER, SORT, UNIQUE, SEQUENCE, DATE/YEAR/MONTH/DAY, TEXT/CONCAT/LEFT/RIGHT/MID/LEN/TRIM (listed in `docs/SPREADSHEET_LIMITS.md`).
+- **Econometrics & causal inference** and **quantitative finance** are implemented as backend services with unit tests, but are **not exposed via public HTTP endpoints** and not part of the guaranteed core workflow. Verify per-model assumptions; no causal claims from observational data; no look-ahead/survivorship guarantees. `linearmodels` optional.
+- **ML:** `run_ml` prevents target/feature leakage (split before encoder/preprocessor fit); preprocessing fitted on train only. Not a guarantee against leakage in user-provided engineered features. Model persistence (`MLModel.path`) is recorded as `"auto"`; trained artifacts are not reloaded for prediction. No `/ml/predict` endpoint.
+- **MLflow** optional experiment tracking; lazy; not required.
+- **AI Analyst:** rule-based intent + computed facts; optional external LLM enhancement (`AI_API_KEY`/`AI_BASE_URL`) receives ONLY computed facts (no raw rows); no prompt-injection guarantees; `llm_enhanced` flag; graceful fallback. **Not claimed to inspect data when disabled.** No cost monitoring.
+- **Spreadsheet parity:** see `docs/SPREADSHEET_LIMITS.md`.
 
-## Medium
+## Platform
 
-- [ ] **Quant finance hardening**: data leakage tests (alignment), backtest-vs-future disclaimers in UI, annualization consistency tests vs QuantLib (as available).
-- [ ] **Econometrics docs**: threats-to-validity matrix per method (`docs/ECONOMETRICS.md` expanded).
-
-## Low
-
-- [ ] Password reset (email-based; currently change-password with current password).
-- [ ] Organization/team RBAC UX (server-side checks exist; UI only shows own data).
-- [ ] CI/CD pipeline (.github/workflows) — add tests + frontend build.
-- [ ] Redis: optional distributed rate limiting/cache — dev fallback exists.
-
-## Verification gaps (measure, then close)
-
-- Performance numbers measured: upload 0.38s (10k) → 4.7s (200k); profile 0.25s → 3.6s; preview 0.03–0.08s; SQL ~20ms (2.5k rows). Document in `docs/PERFORMANCE.md` on release.
-- Notebook output rendering coverage.
-
-## Historical (fixed during remediation)
-
-- Duplicate Job models, atomic claim bugs, CSRF, secrets, tenant leaks, Python 3.14 strictness issues — see [CHANGELOG.md](CHANGELOG.md) (2.0.0).
+- **No CI workflow committed yet** in this repo snapshot; `docs/CI.md` documents what CI should run. (Release gate.)
+- **No hardened container image scan** performed here; base images pinned; non-root Dockerfiles. Run `trivy`/`grype` in CI.
+- **Performance benchmarks** in this report are measured on the local machine where stated; **not fabricated**; 10M-row test not run on this hardware.
+- **Accessibility** reviewed for contrast/keyboard basics; full WCAG audit not completed.
+- **Backup/restore** procedure documented + tested on a copy; not automated in-app.

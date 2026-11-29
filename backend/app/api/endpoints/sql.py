@@ -25,6 +25,8 @@ def run_sql(payload: SQLRequest, user=Depends(get_current_user), db: Session = D
     result = sql_engine.execute_sql(payload.sql, tables, limit=payload.limit)
     out = result.to_dict()
     if payload.save and payload.project_id:
+        from app.repositories.dataset_repo import get_project_for_user
+        get_project_for_user(db, payload.project_id, user.id)  # tenant check
         q = Query(project_id=payload.project_id, dataset_id=payload.dataset_ids[0] if payload.dataset_ids else None,
                   sql=payload.sql, is_saved=True, name=payload.save_name or "Untitled query",
                   user_id=user.id, execution_time_ms=out["execution_time_ms"], row_count=out["row_count"])
@@ -39,9 +41,7 @@ def run_sql(payload: SQLRequest, user=Depends(get_current_user), db: Session = D
 def sql_schema(user=Depends(get_current_user), db: Session = Depends(get_db)):
     from app.models import Dataset, DatasetColumn, Project
     # Tenant isolation: only show the user's own projects' datasets.
-    datasets = db.query(Dataset).join(Project).filter(
-        (Project.owner_id == user.id) | (Project.owner_id.is_(None))
-    ).all()
+    datasets = db.query(Dataset).join(Project).filter(Project.owner_id == user.id).all()
     out = []
     for ds in datasets:
         cols = db.query(DatasetColumn).filter(DatasetColumn.dataset_id == ds.id).order_by(DatasetColumn.index).all()

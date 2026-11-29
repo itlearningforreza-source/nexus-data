@@ -109,7 +109,18 @@ def apply_clean_operation(df: pd.DataFrame, op: str, params: dict[str, Any]) -> 
         for c in columns:
             out[c] = out[c].astype("string").str.strip().str.lower()
     elif op == "detect_outliers":
-        out[c] = pd.to_numeric(out[c], errors="coerce")
+        # Flag outliers non-destructively in a new boolean column per feature.
+        method = params.get("method", "iqr")
+        threshold = float(params.get("threshold", 3.0))
+        for c in columns:
+            snum = pd.to_numeric(out[c], errors="coerce")
+            if method == "zscore":
+                mu, sd = snum.mean(), snum.std()
+                lo, hi = mu - threshold * sd, mu + threshold * sd
+            else:
+                q1, q3 = snum.quantile(0.25), snum.quantile(0.75)
+                lo, hi = q1 - threshold * (q3 - q1), q3 + threshold * (q3 - q1)
+            out[f"{c}__outlier"] = ~snum.between(lo, hi) & snum.notna()
     elif op == "remove_outliers":
         method = params.get("method", "iqr")
         threshold = float(params.get("threshold", 3.0))
@@ -147,7 +158,8 @@ def apply_clean_operation(df: pd.DataFrame, op: str, params: dict[str, Any]) -> 
 
 def _convert_dtype(series: pd.Series, target: str) -> pd.Series:
     if target in ("int", "integer"):
-        return pd.to_numeric(series, errors="coerce")
+        num = pd.to_numeric(series, errors="coerce")
+        return num.round().astype("Int64")  # nullable integer; NaN preserved
     if target in ("float", "double"):
         return pd.to_numeric(series, errors="coerce")
     if target in ("str", "string"):

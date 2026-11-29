@@ -140,10 +140,8 @@ def list_demo(user=Depends(get_current_user)):
 
 @router.get("")
 def list_datasets(user=Depends(get_current_user), db: Session = Depends(get_db)):
-    # Tenant isolation: users see datasets in their own projects (or ownerless ones).
-    q = db.query(Dataset).join(Project).filter(
-        (Project.owner_id == user.id) | (Project.owner_id.is_(None))
-    )
+    # Tenant isolation: users see datasets only in projects they own.
+    q = db.query(Dataset).join(Project).filter(Project.owner_id == user.id)
     datasets = q.order_by(Dataset.created_at.desc()).all()
     return {"datasets": [dataset_dict(d) for d in datasets]}
 

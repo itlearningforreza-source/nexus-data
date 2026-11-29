@@ -22,7 +22,7 @@ router = APIRouter(prefix="/ai", tags=["ai"])
 @router.get("/conversations")
 def conversations(user=Depends(get_current_user), db: Session = Depends(get_db)):
     convs = db.query(AIConversation).filter(
-        (AIConversation.user_id == user.id) | (AIConversation.user_id.is_(None))
+        AIConversation.user_id == user.id
     ).order_by(AIConversation.updated_at.desc()).limit(100).all()
     return {"conversations": [_c(c) for c in convs]}
 
@@ -38,9 +38,7 @@ def create_conversation(user=Depends(get_current_user), db: Session = Depends(ge
 
 @router.get("/conversations/{conversation_id}")
 def get_conversation(conversation_id: str, user=Depends(get_current_user), db: Session = Depends(get_db)):
-    c = db.query(AIConversation).filter(AIConversation.id == conversation_id).first()
-    if not c:
-        raise NotFoundError("Conversation not found.")
+    c = _owned_conversation(db, conversation_id, user)
     msgs = db.query(AIMessage).filter(AIMessage.conversation_id == conversation_id).order_by(AIMessage.created_at).all()
     return {"conversation": _c(c), "messages": [
         {"id": m.id, "role": m.role, "content": m.content, "artifacts": m.artifacts,
@@ -52,9 +50,7 @@ def get_conversation(conversation_id: str, user=Depends(get_current_user), db: S
 @router.post("/conversations/{conversation_id}/rename")
 def rename_conversation(conversation_id: str, body: dict,
                         user=Depends(get_current_user), db: Session = Depends(get_db)):
-    c = db.query(AIConversation).filter(AIConversation.id == conversation_id).first()
-    if not c:
-        raise NotFoundError("Conversation not found.")
+    c = _owned_conversation(db, conversation_id, user)
     c.title = body.get("title", c.title)[:200]
     db.commit()
     db.refresh(c)
@@ -68,7 +64,7 @@ def ask(payload: AIAsk, user=Depends(get_current_user), db: Session = Depends(ge
 
     conversation = None
     if payload.conversation_id:
-        conversation = db.query(AIConversation).filter(AIConversation.id == payload.conversation_id).first()
+        conversation = _owned_conversation(db, payload.conversation_id, user)  # tenant check
     if conversation is None:
         conversation = AIConversation(user_id=user.id, title=payload.message[:60])
         db.add(conversation)
@@ -101,6 +97,13 @@ def ask(payload: AIAsk, user=Depends(get_current_user), db: Session = Depends(ge
         "message": {"id": message.id, "role": "assistant", "content": message.content, "artifacts": artifacts},
         "conversation": _c(conversation),
     }
+
+
+def _owned_conversation(db, conversation_id, user):
+    c = db.query(AIConversation).filter(AIConversation.id == conversation_id, AIConversation.user_id == user.id).first()
+    if not c:
+        raise NotFoundError("Conversation not found.")
+    return c
 
 
 def _c(c: AIConversation) -> dict:

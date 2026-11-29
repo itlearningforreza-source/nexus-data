@@ -29,7 +29,7 @@ def _p(p: Project, counts: dict | None = None) -> dict:
 def list_projects(user=Depends(get_current_user), db: Session = Depends(get_db)):
     projects = db.query(Project).filter(
         Project.is_archived == False,
-        (Project.owner_id == user.id) | (Project.owner_id.is_(None)),
+        Project.owner_id == user.id,
     ).all()
     out = []
     for p in projects:
@@ -91,7 +91,7 @@ def delete_project(project_id: str, user=Depends(get_current_user), db: Session 
 def duplicate_project(project_id: str, user=Depends(get_current_user), db: Session = Depends(get_db)):
     p = get_project_for_user(db, project_id, user.id)
     import copy
-    np_ = Project(name=p.name + " (copy)", description=p.description, owner_id=p.owner_id)
+    np_ = Project(name=p.name + " (copy)", description=p.description, owner_id=user.id)
     db.add(np_)
     db.commit()
     db.refresh(np_)

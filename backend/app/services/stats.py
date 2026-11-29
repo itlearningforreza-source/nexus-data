@@ -11,11 +11,6 @@ def _n(s: pd.Series) -> pd.Series:
     return pd.to_numeric(s, errors="coerce").dropna()
 
 
-def _nm(s: pd.Series) -> tuple[pd.Series, pd.Series]:
-    a = _n(s)
-    return a, a
-
-
 def _two_groups(df: pd.DataFrame, column: str, group: str,
                 paired: bool = False) -> tuple[pd.Series, pd.Series]:
     """Split the value column by the grouping column into two samples.
@@ -175,9 +170,13 @@ def _normality_note(s: pd.Series) -> tuple[bool, str]:
     return True, ""
 
 def anova(df: pd.DataFrame, value: str, groups: str, **_) -> dict[str, Any]:
-    s = _n(df[value])
+    s = pd.to_numeric(df[value], errors="coerce")
     g = df[groups]
-    samples = [s[g == lvl].values for lvl in g.dropna().unique() if len(s[g == lvl]) >= 2]
+    samples = []
+    for lvl in g.dropna().unique():
+        grp = _n(s[g == lvl])
+        if len(grp) >= 2:
+            samples.append(grp.values)
     if len(samples) < 2:
         raise ValueError("ANOVA requires at least two groups with 2+ observations.")
     res = sps.f_oneway(*samples)
@@ -248,9 +247,15 @@ def wilcoxon(df: pd.DataFrame, column: str, group: str, **_) -> dict[str, Any]:
 
 
 def kruskal(df: pd.DataFrame, value: str, groups: str, **_) -> dict[str, Any]:
-    s = _n(df[value])
+    s = pd.to_numeric(df[value], errors="coerce")
     g = df[groups]
-    samples = [s[g == lvl].values for lvl in g.dropna().unique() if len(s[g == lvl]) >= 2]
+    samples = []
+    for lvl in g.dropna().unique():
+        grp = _n(s[g == lvl])
+        if len(grp) >= 2:
+            samples.append(grp.values)
+    if len(samples) < 2:
+        raise ValueError("Kruskal-Wallis requires at least two groups with 2+ observations.")
     res = sps.kruskal(*samples)
     return {
         "test": "Kruskal-Wallis H test",
@@ -409,8 +414,8 @@ def time_series(df: pd.DataFrame, date_col: str, value_col: str,
     else:
         trend, growth = {"direction": "n/a"}, {}
     data = [
-        {"date": str(idx)[:10], "value": _f(v), "moving_average": _f(ma)}
-        for idx, (v, ma) in enumerate(zip(series.values, moving_avg.values))
+        {"date": str(stamp)[:10], "value": _f(v), "moving_average": _f(ma)}
+        for stamp, v, ma in zip(series.index, series.values, moving_avg.values)
     ]
     # TO keep payload small, aggregate to max 200 points
     if len(data) > 200:

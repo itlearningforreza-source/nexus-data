@@ -61,9 +61,9 @@ export const useAuth = create<AuthState>((set) => ({
 
   async refreshMe() {
     try {
-      const res = await api<User>('/auth/me');
-      setStoredUser(res);
-      set({ user: res });
+      const res = await api<{ user: User }>('/auth/me');
+      setStoredUser(res.user);
+      set({ user: res.user });
     } catch {
       // ignore — profile stays cached
     }

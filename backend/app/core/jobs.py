@@ -287,10 +287,12 @@ def dispatch_job(
                      organization_id=organization_id, payload=payload, metadata=metadata)
 
     if settings.WORKER_INLINE:
+        # Development / single-process mode: execute synchronously here.
         run_job_inline(job.id, fn)
     else:
-        # Production: a separate worker process claims jobs via claim_next_job().
-        run_job_async(job.id, fn)
+        # Production: leave the job QUEUED; a separate worker process claims it
+        # atomically via claim_next_job(). Do NOT also run it in-process.
+        pass
 
     return job
 
@@ -326,7 +328,7 @@ def cancel_job(db: Session, job_id: str, user_id: int | None = None) -> bool:
     job = query.first()
     if not job:
         return False
-    if job.status in (JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED):
+    if job.status in (JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED, JobStatus.TIMED_OUT):
         return False
     now = datetime.utcnow()
     if job.status == JobStatus.RUNNING:
@@ -364,7 +366,7 @@ def enforce_job_timeouts(db: Session, grace_seconds: float = 30.0) -> int:
     for job in jobs:
         timeout = job.timeout_seconds or 3600.0
         if (now - job.started_at).total_seconds() > timeout + grace_seconds:
-            job.status = JobStatus.FAILED
+            job.status = JobStatus.TIMED_OUT
             job.completed_at = now
             job.error = {
                 "message": f"Job exceeded timeout of {timeout}s.",
@@ -403,7 +405,7 @@ def cleanup_stale_jobs(db: Session, max_age_hours: int = 24) -> int:
     """Delete old completed/failed/cancelled jobs (retention policy)."""
     cutoff = datetime.utcnow() - timedelta(hours=max_age_hours)
     deleted = db.query(Job).filter(
-        Job.status.in_([JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED]),
+        Job.status.in_([JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED, JobStatus.TIMED_OUT]),
         Job.completed_at < cutoff,
     ).delete(synchronize_session=False)
     db.commit()

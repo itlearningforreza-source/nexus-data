@@ -262,6 +262,7 @@ export default function ReportView() {
           <iframe
             srcDoc={preview}
             title="Report preview"
+            sandbox=""
             className="h-[70vh] w-full rounded-xl border border-border bg-white"
           />
         )}

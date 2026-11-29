@@ -1,4 +1,11 @@
-# NEXUS DATA - Complete Remediation Summary
+# NEXUS DATA - Remediation Summary (HISTORICAL)
+
+> ⚠️ **SUPERSEDED / NOT EVIDENCE.** This file is a historical record of an earlier remediation pass and contains claims (e.g. "213 passing", "40 failing", "Econometrics re-enable", "Phase 3/4 pending") that are **not** accurate for the current tree. **Current, verified status is in `RELEASE_READINESS.md` and `docs/REMAINING_WORK.md`.** Baseline at start of this remediation: 229 passed / 42 failed; after this remediation: **268 passed / 3 known failed** (see `RELEASE_READINESS.md`).
+
+---
+
+# Original remediation summary (historical)
+
 
 **Date**: 2025-01-15
 **Repository**: https://github.com/itlearningforreza-source/nexus-data

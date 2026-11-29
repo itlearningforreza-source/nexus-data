@@ -83,7 +83,13 @@ def _handle_ml_train(payload: dict) -> dict:
         ds = db.query(Dataset).filter(Dataset.id == dataset_id).first()
         if not ds:
             raise ValueError(f"Dataset {dataset_id} not found")
+        # Tenant isolation: a job may only run against datasets owned by the
+        # job's user.
+        if user_id is not None:
+            from app.repositories.dataset_repo import get_dataset_for_user
+            ds = get_dataset_for_user(db, dataset_id, user_id)
         df = load_dataset_df(ds)
+        ds_id = ds.id
     finally:
         db.close()
 
@@ -92,7 +98,7 @@ def _handle_ml_train(payload: dict) -> dict:
 
     db = SessionLocal()
     try:
-        model = MLModel(dataset_id=ds.id, name=f"Model on {target}", task=result["task"],
+        model = MLModel(dataset_id=ds_id, name=f"Model on {target}", task=result["task"],
                         target=target, metrics=result.get("best_metrics", {}),
                         feature_importance=result.get("feature_importance", []),
                         path="auto")
@@ -123,7 +129,7 @@ def _handle_report_generate(payload: dict) -> dict:
     db = SessionLocal()
     try:
         if dataset_id:
-            ds = get_dataset_for_user(db, dataset_id, payload.get("user_id"))
+            ds = get_dataset_for_user(db, dataset_id, _uid)
             df = load_dataset_df(ds)
             summary = {"name": ds.name, "row_count": len(df), "columns": list(df.columns)}
         else:
@@ -133,13 +139,13 @@ def _handle_report_generate(payload: dict) -> dict:
         db.close()
 
     sections_html = [
-        f"<h2>{summary['name']}</h2>",
+        f"<h2>{_html.escape(str(summary['name']))}</h2>",
         f"<table><tr><th>Rows</th><td>{summary['row_count']:,}</td></tr>"
         f"<tr><th>Columns</th><td>{len(summary['columns'])}</td></tr></table>",
     ]
     path, fname = export_service.report_export_html(
         {"name": summary["name"], "generated_at": datetime.utcnow().isoformat()},
-        sections_html,
+        sections_html, user_id=_uid,
     )
     return {"report_file": fname, "report_path": str(path), **summary}
 
@@ -165,7 +171,7 @@ def _handle_data_export(payload: dict) -> dict:
     finally:
         db.close()
 
-    path, fname = export_service.export_dataframe(df, fmt)
+    path, fname = export_service.export_dataframe(df, fmt, user_id=payload.get("user_id"))
     return {"file": fname, "path": str(path), "rows": int(len(df))}
 
 

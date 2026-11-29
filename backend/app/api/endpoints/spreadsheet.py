@@ -134,7 +134,7 @@ def _get_workbook(workbook_id: str) -> Workbook:
 def _get_engine(workbook_id: str) -> FormulaEngine:
     _require_engine()
     wb = _get_workbook(workbook_id)
-    return FormulaEngine(wb)
+    return wb.engine
 
 
 @router.post("/workbook", response_model=WorkbookResponse)
@@ -200,7 +200,7 @@ def get_workbook(workbook_id: str, user=Depends(get_current_user)):
     return {
         "workbook_id": workbook_id,
         "sheets": sheets_info,
-        "named_ranges": list(wb.formulas.keys()) if hasattr(wb, 'named_ranges') else [],
+        "named_ranges": list(wb.named_ranges.keys()),
     }
 
 
@@ -368,10 +368,7 @@ def create_named_range(
     wb = _get_workbook(workbook_id)
     
     # Initialize named ranges if needed
-    if not hasattr(wb, 'named_ranges'):
-        wb.named_ranges = {}
-    
-    engine = FormulaEngine(wb)
+    engine = wb.engine
     start_a1 = engine._coords_to_a1(payload.start_row, payload.start_col)
     end_a1 = engine._coords_to_a1(payload.end_row, payload.end_col)
     ref = f"{payload.sheet_name}!{start_a1}:{end_a1}"
@@ -418,7 +415,7 @@ def autocomplete(
     
     # Add named ranges if available
     wb = _get_workbook(workbook_id)
-    if hasattr(wb, 'named_ranges'):
+    if wb.named_ranges:
         for name in wb.named_ranges:
             if name.upper().startswith(partial_upper):
                 suggestions.append({
@@ -431,8 +428,9 @@ def autocomplete(
     sheet = wb.sheets.get(payload.sheet_name)
     if sheet:
         max_col = max((c for _, c in sheet.cells.keys()), default=-1)
+        eng = wb.engine
         for c in range(max_col + 1):
-            col_ref = engine._coords_to_a1(0, c)
+            col_ref = eng._coords_to_a1(0, c)
             if col_ref.upper().startswith(partial_upper):
                 suggestions.append({
                     "label": col_ref,

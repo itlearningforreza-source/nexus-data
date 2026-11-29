@@ -5,11 +5,13 @@ from typing import Any
 
 from pydantic import BaseModel, EmailStr, Field
 
+from app.core.config import settings
+
 
 class AuthRegister(BaseModel):
     name: str = Field(min_length=2, max_length=200)
     email: EmailStr
-    password: str = Field(min_length=8, max_length=200)
+    password: str = Field(min_length=settings.PASSWORD_MIN_LENGTH, max_length=200)
 
 
 class AuthLogin(BaseModel):
@@ -19,7 +21,7 @@ class AuthLogin(BaseModel):
 
 class ChangePassword(BaseModel):
     current_password: str = Field(min_length=1, max_length=200)
-    new_password: str = Field(min_length=8, max_length=200)
+    new_password: str = Field(min_length=settings.PASSWORD_MIN_LENGTH, max_length=200)
 
 
 class TokenResponse(BaseModel):

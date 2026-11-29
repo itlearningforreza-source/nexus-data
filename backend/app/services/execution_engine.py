@@ -33,7 +33,7 @@ import pandas as pd
 import polars as pl
 
 from app.core.config import settings
-from app.core.errors import DataProcessingError
+from app.core.errors import DataProcessingError, SQLSafetyError
 
 logger = logging.getLogger("nexus.execution")
 
@@ -343,9 +343,11 @@ class ExecutionEngine:
         for step in plan.steps:
             if step["step"] == "execute_sql":
                 sql = step["sql"]
-                # Apply limit if specified
+                from app.services.sql_engine import validate_sql
+                validate_sql(sql)  # read-only safety; no file I/O
                 if plan.mode == ExecutionMode.EAGER and step.get("limit"):
-                    sql = f"SELECT * FROM ({sql}) LIMIT {step['limit']}"
+                    lim = int(step['limit'])
+                    sql = f"SELECT * FROM ({sql}) LIMIT {lim}"
                 result_df = conn.execute(sql).fetchdf()
             elif step["step"] == "materialize":
                 # Already materialized
@@ -530,7 +532,8 @@ class ExecutionEngine:
                     break
             
             if sql:
-                # Use DuckDB's streaming
+                from app.services.sql_engine import validate_sql
+                validate_sql(sql)
                 result = conn.execute(sql)
                 while True:
                     chunk = result.fetchmany(chunk_size)

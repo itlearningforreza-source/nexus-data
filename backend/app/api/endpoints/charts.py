@@ -7,7 +7,7 @@ from app.api.deps import get_current_user
 from app.core.database import get_db
 from app.core.errors import NotFoundError
 from app.models import Chart
-from app.repositories.dataset_repo import get_dataset_for_user, load_dataset_df
+from app.repositories.dataset_repo import get_dataset_for_user, get_project_for_user, load_dataset_df
 from app.schemas import ChartRequest
 from app.services import charts as chart_service
 
@@ -52,7 +52,9 @@ def save_chart(payload: ChartRequest, dataset_id: str,
     ds = get_dataset_for_user(db, dataset_id, user.id)
     df = load_dataset_df(ds)
     data, error = chart_service.build_chart_data(df, payload.chart_type, payload.config)
-    c = Chart(project_id=payload.config.get("project_id") or ds.project_id, dataset_id=ds.id,
+    project_id = payload.config.get("project_id") or ds.project_id
+    get_project_for_user(db, project_id, user.id)  # tenant check on target project
+    c = Chart(project_id=project_id, dataset_id=ds.id,
               name=payload.name, chart_type=payload.chart_type, config=payload.config,
               data={"data": data} if not error else None)
     db.add(c)
@@ -63,13 +65,19 @@ def save_chart(payload: ChartRequest, dataset_id: str,
 
 @router.get("/saved")
 def saved_charts(user=Depends(get_current_user), db: Session = Depends(get_db)):
-    charts = db.query(Chart).order_by(Chart.updated_at.desc()).limit(200).all()
+    from app.models import Project
+    charts = db.query(Chart).join(Project, Chart.project_id == Project.id).filter(
+        Project.owner_id == user.id
+    ).order_by(Chart.updated_at.desc()).limit(200).all()
     return {"charts": [_c(c) for c in charts]}
 
 
 @router.delete("/{chart_id}")
 def delete_chart(chart_id: str, user=Depends(get_current_user), db: Session = Depends(get_db)):
-    c = db.query(Chart).filter(Chart.id == chart_id).first()
+    from app.models import Project
+    c = db.query(Chart).join(Project, Chart.project_id == Project.id).filter(
+        Chart.id == chart_id, Project.owner_id == user.id
+    ).first()
     if not c:
         raise NotFoundError("Chart not found.")
     db.delete(c)

@@ -38,9 +38,21 @@ import numpy as np
 _ALLOWED = {ALLOWED}
 _DENIED = {DENIED}
 
-_SAFE_BUILTINS = dict(__builtins__.__dict__)
-for _bad in ["open", "exec", "eval", "compile", "input", "quit", "exit", "help", "breakpoint"]:
-    _SAFE_BUILTINS.pop(_bad, None)
+# Curated safe builtins. We do NOT start from __builtins__; anything not
+# listed is unavailable. __import__, open, exec, eval, compile, getattr,
+# setattr, globals, locals, vars, __loader__, __spec__, __build_class__ etc.
+# are intentionally excluded.
+_SAFE_BUILTINS = {
+    "abs": abs, "all": all, "any": any, "bin": bin, "bool": bool, "bytes": bytes,
+    "callable": callable, "chr": chr, "complex": complex, "dict": dict, "divmod": divmod,
+    "enumerate": enumerate, "filter": filter, "float": float, "format": format, "frozenset": frozenset,
+    "hash": hash, "hex": hex, "int": int, "isinstance": isinstance, "issubclass": issubclass,
+    "iter": iter, "len": len, "list": list, "map": map, "max": max, "min": min,
+    "next": next, "oct": oct, "ord": ord, "pow": pow, "print": print, "range": range,
+    "repr": repr, "reversed": reversed, "round": round, "set": set, "slice": slice,
+    "sorted": sorted, "str": str, "sum": sum, "tuple": tuple, "zip": zip,
+    "True": True, "False": False, "None": None,
+}
 
 def _check_imports(source):
     tree = ast.parse(source)
@@ -61,6 +73,18 @@ def _check_imports(source):
             raise ImportError(f"Import '{name}' is blocked in the sandbox (line {lineno}).")
         if root not in _ALLOWED:
             raise ImportError(f"Import '{name}' is not allowed in the sandbox (line {lineno}).")
+    # Block dynamic import / attribute escape gadgets
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            fn = node.func
+            if isinstance(fn, ast.Name) and fn.id in ("__import__", "eval", "exec", "compile", "open", "input", "breakpoint", "getattr", "setattr", "delattr", "globals", "locals", "vars"):
+                raise ImportError(f"Call to '{fn.id}' is blocked in the sandbox.")
+            if isinstance(fn, ast.Attribute) and fn.attr in ("__import__", "system", "popen", "spawn", "execv", "execve", "fork", "kill", "remove", "unlink", "rmdir", "makedirs", "mkdir", "rmtree", "rename", "replace", "chmod", "chown", "environ"):
+                raise ImportError(f"Call to '{fn.attr}' is blocked in the sandbox.")
+            if isinstance(fn, ast.Attribute) and (fn.attr.startswith("read_") or fn.attr.startswith("to_") or fn.attr in ("load", "loadtxt", "fromfile", "save", "savetxt", "savez", "fromstring", "to_pickle", "savefig", "imread", "imsave")):
+                raise ImportError(f"File I/O call '{fn.attr}' is blocked in the sandbox.")
+        if isinstance(node, ast.Attribute) and node.attr.startswith("__"):
+            raise ImportError(f"Access to dunder attribute '{node.attr}' is blocked in the sandbox.")
 
 ns = {**{"pd": pd, "np": np, "plt": plt}, "__builtins__": _SAFE_BUILTINS}
 
@@ -175,6 +199,23 @@ print(result)
 """
 
 
+def _minimal_env(td: str) -> dict[str, str]:
+    """Minimal environment for the sandbox; NO secrets are passed through."""
+    # Minimal environment; NO application secrets are passed. HOME is kept
+    # (not secret) so installed packages in user-site remain importable; the
+    # subprocess cwd is a temp dir. File-I/O gadgets are blocked separately.
+    keep = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": os.environ.get("HOME", td),
+        "LANG": os.environ.get("LANG", "C.UTF-8"),
+        "LC_ALL": os.environ.get("LC_ALL", "C.UTF-8"),
+        "MPLBACKEND": "Agg",
+        "PYTHONHASHSEED": "0",
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+    return keep
+
+
 def _load_pandas_code() -> str:
     return "\n".join(
         line for line in (
@@ -213,10 +254,7 @@ def execute_cell(code: str, dataset_df=None, dataset_name: str | None = None,
                 capture_output=True,
                 timeout=timeout,
                 cwd=td,
-                env={
-                    **{k: v for k, v in os.environ.items() if k not in ("PYTHONPATH",)},
-                    "MPLBACKEND": "Agg",
-                },
+                env=_minimal_env(td),
             )
         except subprocess.TimeoutExpired:
             return {

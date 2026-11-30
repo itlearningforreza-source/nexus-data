@@ -64,6 +64,12 @@ class Settings(BaseSettings):
     AI_ENABLED: bool = bool(os.getenv("AI_API_KEY") and os.getenv("AI_BASE_URL"))
 
     WORKER_INLINE: bool = os.getenv("WORKER_INLINE", "true").lower() == "true"
+
+    # NOTEBOOK EXECUTION SECURITY: server-side arbitrary Python in a restricted
+    # subprocess is NOT a hard security sandbox. Disabled by default. Enable only
+    # for trusted, single-tenant/self-hosted deployments after review. Never
+    # expose to untrusted multi-tenant users. See docs/SECURITY.md.
+    NOTEBOOK_EXECUTION_ENABLED: bool = os.getenv("NOTEBOOK_EXECUTION_ENABLED", "false").lower() == "true"
     
     # SECURITY: CORS_ORIGINS must be explicitly configured in production
     CORS_ORIGINS: str = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")

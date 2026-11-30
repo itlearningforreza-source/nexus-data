@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Play, Trash2, Plus, Save, Type, Code2, Loader2, ArrowLeft } from 'lucide-react';
 import { features } from '@/lib/features';
 import type { NotebookCell, NotebookRunOutput } from '@/lib/types';
+import { api } from '@/lib/api';
 import { toast } from '@/components/ui/toast';
 import { Button, Card, EmptyState, Select, Spinner } from '@/components/ui';
 
@@ -57,6 +58,7 @@ export default function NotebookView() {
   const [dirty, setDirty] = useState(false);
   const [outputs, setOutputs] = useState<Record<number, NotebookRunOutput>>({});
   const [running, setRunning] = useState<Record<number, boolean>>({});
+  const [notebookExecEnabled, setNotebookExecEnabled] = useState(false);
   const [selectedDataset, setSelectedDataset] = useState('');
   const [editingMd, setEditingMd] = useState<Record<number, boolean>>({});
   const [mdDraft, setMdDraft] = useState<Record<number, string>>({});
@@ -75,6 +77,10 @@ export default function NotebookView() {
     try { await features.notebooks.update(id, { cells }); setDirty(false); toast('Saved', undefined, 'success'); }
     catch { toast('Failed to save', undefined, 'error'); }
   };
+
+  useEffect(() => {
+    api<{ enabled: boolean }>('/notebooks/execution-status').then((r) => setNotebookExecEnabled(!!r.enabled)).catch(() => setNotebookExecEnabled(false));
+  }, []);
 
   const handleRun = async (idx: number) => {
     const cell = cells[idx];
@@ -108,7 +114,7 @@ export default function NotebookView() {
       {type === 'code' && (
         <Button variant="ghost" size="xs"
           leftIcon={running[idx] ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
-          onClick={() => handleRun(idx)} disabled={running[idx] || !selectedDataset}>Run</Button>
+          onClick={() => handleRun(idx)} disabled={running[idx] || !selectedDataset || !notebookExecEnabled} title={notebookExecEnabled ? 'Run' : 'Notebook execution is disabled on this deployment'}>Run</Button>
       )}
       <Button variant="ghost" size="xs" onClick={() => removeCell(idx)}><Trash2 className="h-3 w-3" /></Button>
     </div>

@@ -226,7 +226,15 @@ def _load_pandas_code() -> str:
 
 def execute_cell(code: str, dataset_df=None, dataset_name: str | None = None,
                  timeout: int = 30) -> dict[str, Any]:
-    """Execute a sandboxed Python cell. The dataset (if any) is injected as `df`."""
+    """Execute a Python cell in a restricted subprocess.
+
+    SECURITY: restricted subprocess is NOT a hard security boundary. Public
+    execution is gated by settings.NOTEBOOK_EXECUTION_ENABLED (default False).
+    Returns a controlled error result when disabled; never silently executes.
+    """
+    if not settings.NOTEBOOK_EXECUTION_ENABLED:
+        return {"stdout": "", "figures": [], "df_preview": None, "vars": [],
+                "error": "Notebook execution is disabled on this deployment.", "disabled": True}
     code = (code or "").replace("\r", "")
     if not code.strip():
         return {"stdout": "", "figures": [], "df_preview": None, "vars": [], "error": None}

@@ -30,9 +30,7 @@ mkdir /tmp/nexus_restore_storage && tar -C /tmp/nexus_restore_storage -xzf nexus
 
 ## Verification (test restore in isolated env)
 
-`backend/scripts/verify_backup_restore.sh` (provided): dumps DB, restores to a temp DB, restores
-storage to temp dir, runs `alembic upgrade head`, checks `SELECT count(*)` parity on key tables,
-and runs `GET /ready`. **Run in CI/cron.** 
+`backend/scripts/verify_backup_restore.sh` (provided). **VERIFIED on real PostgreSQL 18.6** — see `docs/BACKUP_RESTORE_VERIFIED.md`. Run in CI/cron.
 
 ## Rollback migrations
 
@@ -41,4 +39,4 @@ Alembic `alembic downgrade -1`. Irreversible migrations (data rewrites) require 
 
 ## Retention / RPO / RTO
 
-Operator-set. Recommend daily DB + storage backups, retained 30 days, tested restore monthly.
+Operator-set. Recommend daily DB + storage backups, retained 30 days, tested restore monthly. A real restore test has been executed on isolated PostgreSQL (see `docs/BACKUP_RESTORE_VERIFIED.md`); repeat in your environment.

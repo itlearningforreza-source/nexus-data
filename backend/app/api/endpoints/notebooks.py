@@ -67,12 +67,34 @@ def delete_notebook(notebook_id: str, user=Depends(get_current_user), db: Sessio
     return {"ok": True}
 
 
+@router.get("/execution-status")
+def notebook_execution_status(user=Depends(get_current_user)):
+    """Whether notebook execution is enabled (disabled by default for beta)."""
+    from app.core.config import settings
+    return {"enabled": settings.NOTEBOOK_EXECUTION_ENABLED,
+            "note": "Notebook execution is disabled by default; restricted subprocess is not a hard security boundary."}
+
+
 @router.post("/run-cell")
 def run_cell(payload: CellUpload, user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """Execute a notebook cell.
+
+    SECURITY: gated by NOTEBOOK_EXECUTION_ENABLED (default False). Restricted
+    subprocess is not a hard security boundary; public execution disabled.
+    API bypass returns a clear error and never executes.
+    """
+    from app.core.config import settings
+    from app.core.errors import AppError
+    if not settings.NOTEBOOK_EXECUTION_ENABLED:
+        raise AppError("Notebook execution is disabled on this deployment.", code="notebook_disabled", status_code=503)
     dataset = None
     if payload.dataset_id:
-        ds = get_dataset_for_user(db, payload.dataset_id, user.id)
+        ds = get_dataset_for_user(db, payload.dataset_id, user.id)   # tenant check
         dataset = load_dataset_df(ds)
+    # length cap
+    if len(payload.code or "") > 100_000:
+        from app.core.errors import ValidationError
+        raise ValidationError("Cell code too long.")
     result = nb.execute_cell(payload.code, dataset)
     return {"output": result}
 

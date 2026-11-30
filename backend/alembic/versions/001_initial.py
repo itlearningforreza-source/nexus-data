@@ -30,13 +30,6 @@ def upgrade() -> None:
     )
     
     op.create_table(
-        'organization_users',
-        sa.Column('organization_id', sa.String(32), sa.ForeignKey('organizations.id', ondelete='CASCADE'), primary_key=True),
-        sa.Column('user_id', sa.Integer(), sa.ForeignKey('users.id', ondelete='CASCADE'), primary_key=True),
-        sa.Column('role', sa.String(20), nullable=False, server_default='owner'),
-    )
-    
-    op.create_table(
         'workspaces',
         sa.Column('id', sa.String(32), primary_key=True),
         sa.Column('name', sa.String(200), nullable=False),
@@ -60,6 +53,13 @@ def upgrade() -> None:
         sa.Column('updated_at', sa.DateTime(), nullable=False, server_default=sa.func.now(), onupdate=sa.func.now()),
     )
     op.create_index('ix_users_email', 'users', ['email'])
+    
+    op.create_table(
+        'organization_users',
+        sa.Column('organization_id', sa.String(32), sa.ForeignKey('organizations.id', ondelete='CASCADE'), primary_key=True),
+        sa.Column('user_id', sa.Integer(), sa.ForeignKey('users.id', ondelete='CASCADE'), primary_key=True),
+        sa.Column('role', sa.String(20), nullable=False, server_default='owner'),
+    )
     
     # Projects
     op.create_table(

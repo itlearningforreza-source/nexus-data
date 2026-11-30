@@ -1,0 +1,44 @@
+# Caddy reverse proxy for production. Single VPS; Caddy automatic HTTPS.
+# Domain via environment: CADDY_DOMAIN. Requires public DNS + ports 80/443.
+{
+    email {$CONTACT_EMAIL}
+    # admin API on localhost only
+    admin localhost:2019
+}
+
+{$CADDY_DOMAIN} {
+    # TLS automatic (Let's Encrypt). For local testing: tls internal
+    encode zstd gzip
+
+    # security headers
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "geolocation=(), microphone=(), camera=()"
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self';"
+    }
+
+    # API -> backend (backend not publicly exposed)
+    handle /api/* {
+        reverse_proxy backend:8000 {
+            header_up Host {host}
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+    handle /health { reverse_proxy backend:8000 }
+    handle /ready  { reverse_proxy backend:8000 }
+    handle /live   { reverse_proxy backend:8000 }
+    handle /metrics { reverse_proxy backend:8000 }
+
+    # uploads up to 200MB
+    request_body { max_size 200MB }
+
+    # frontend
+    handle {
+        reverse_proxy frontend:80
+    }
+}

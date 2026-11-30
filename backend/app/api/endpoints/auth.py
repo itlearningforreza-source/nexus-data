@@ -29,6 +29,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 def register(payload: AuthRegister, request: Request, db: Session = Depends(get_db)):
     if not rate_limit(f"register:{request.client.host if request.client else 'local'}"):
         raise AppError("Too many requests. Please slow down.", code="rate_limited", status_code=429)
+    _enforce_beta_registration(payload, db)
     existing = db.query(User).filter(User.email == payload.email.lower()).first()
     if existing:
         raise ConflictError("An account with this email already exists.")
@@ -101,6 +102,28 @@ def change_password(payload: ChangePassword, user=Depends(get_current_user), db:
 @router.get("/me")
 def me(user: User = Depends(get_current_user)):
     return {"user": _user_dict(user)}
+
+
+def _enforce_beta_registration(payload, db) -> None:
+    """Limited-public-beta registration controls. Server-side."""
+    from app.core.config import settings
+    email = payload.email.lower()
+    if not settings.REGISTRATION_OPEN:
+        # optional invite code
+        invite = getattr(payload, "invite_code", None)
+        allowed = [e.strip().lower() for e in settings.BETA_ALLOWED_EMAILS.split(",") if e.strip()]
+        if settings.BETA_INVITE_CODE and invite and invite == settings.BETA_INVITE_CODE:
+            return
+        if email in allowed:
+            return
+        raise AppError("Registration is currently closed for the limited beta.", code="registration_closed", status_code=403)
+    allowed = [e.strip().lower() for e in settings.BETA_ALLOWED_EMAILS.split(",") if e.strip()]
+    if allowed and email not in allowed:
+        raise AppError("Registration is restricted to the beta allowlist.", code="not_allowed", status_code=403)
+    if settings.MAX_USERS and settings.MAX_USERS > 0:
+        count = db.query(User).count()
+        if count >= settings.MAX_USERS:
+            raise AppError("Beta user capacity reached.", code="capacity", status_code=403)
 
 
 def _user_dict(u: User) -> dict:

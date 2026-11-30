@@ -80,6 +80,17 @@ class Settings(BaseSettings):
 
     AUDIT_ENABLED: bool = True
 
+    # BETA OPERATIONAL CONTROLS (limited public beta)
+    REGISTRATION_OPEN: bool = os.getenv("REGISTRATION_OPEN", "true").lower() == "true"
+    # Comma-separated allowlist; when set, only these emails may register.
+    BETA_ALLOWED_EMAILS: str = os.getenv("BETA_ALLOWED_EMAILS", "")
+    # Optional cap on total users (0 = unlimited).
+    MAX_USERS: int = int(os.getenv("MAX_USERS", "0") or 0)
+    # Optional invite code required to register when registration is not open.
+    BETA_INVITE_CODE: str = os.getenv("BETA_INVITE_CODE", "")
+    # Contact/feedback channel surfaced to users.
+    CONTACT_EMAIL: str = os.getenv("CONTACT_EMAIL", "")
+
     # Security headers
     CSP_ENABLED: bool = True
 

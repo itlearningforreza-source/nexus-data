@@ -43,6 +43,7 @@ from collections import defaultdict
 import threading
 
 _rate_limit_storage: dict[str, deque[float]] = defaultdict(deque)
+_request_count = 0
 _rate_limit_lock = threading.Lock()
 
 _redis_client = None
@@ -228,6 +229,8 @@ app.middleware("http")(csrf_middleware)
 
 @app.middleware("http")
 async def request_context(request: Request, call_next):
+    global _request_count
+    _request_count += 1
     request_id = new_request_id()
     start = time.perf_counter()
     request.state.request_id = request_id
@@ -345,6 +348,35 @@ app.include_router(ai.router, prefix="/api/v1")
 app.include_router(reports.router, prefix="/api/v1")
 app.include_router(misc.router, prefix="/api/v1")
 app.include_router(spreadsheet.router, prefix="/api/v1")
+
+
+@app.get("/metrics", tags=["health"], include_in_schema=False)
+def metrics(db: Session = Depends(get_db)):
+    """Minimal Prometheus-style metrics. No secrets/data exposed."""
+    try:
+        db.execute(text("SELECT 1"))
+        db_ok = 1
+    except Exception:
+        db_ok = 0
+    from app.models import Job
+    try:
+        queued = db.query(Job).filter(Job.status == "QUEUED").count()
+        running = db.query(Job).filter(Job.status == "RUNNING").count()
+        failed = db.query(Job).filter(Job.status == "FAILED").count()
+        timed_out = db.query(Job).filter(Job.status == "TIMED_OUT").count()
+    except Exception:
+        queued = running = failed = timed_out = 0
+    lines = [
+        "# HELP nexus_up Application up", "# TYPE nexus_up gauge", f"nexus_up 1",
+        "# TYPE nexus_db_up gauge", f"nexus_db_up {db_ok}",
+        "# TYPE nexus_jobs_queued gauge", f"nexus_jobs_queued {queued}",
+        "# TYPE nexus_jobs_running gauge", f"nexus_jobs_running {running}",
+        "# TYPE nexus_jobs_failed gauge", f"nexus_jobs_failed {failed}",
+        "# TYPE nexus_jobs_timed_out gauge", f"nexus_jobs_timed_out {timed_out}",
+        "# TYPE nexus_requests_total counter", f"nexus_requests_total {_request_count}",
+    ]
+    from fastapi.responses import PlainTextResponse
+    return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
 
 
 @app.get("/")

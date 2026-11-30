@@ -25,6 +25,7 @@ import NotebookView from '@/pages/NotebookView';
 import AiChat from '@/pages/AiChat';
 import Settings from '@/pages/Settings';
 import Spreadsheet from '@/pages/Spreadsheet';
+import Landing from '@/pages/Landing';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -61,6 +62,7 @@ function App() {
         <Toast />
         <CommandPalette />
         <Routes>
+          <Route path="/welcome" element={<Landing />} />
           <Route path="/auth" element={<Auth />} />
           <Route element={<RequireAuth />}>
             <Route element={<Shell />}>

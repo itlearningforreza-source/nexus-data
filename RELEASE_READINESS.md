@@ -1,62 +1,65 @@
-# Release Readiness — Evidence-Based
+# Release Readiness — Evidence-Based (Limited Public Beta)
 
-Honest status. Nothing below is claimed without evidence. See `docs/REMAINING_WORK.md` for limits.
+Honest status; nothing claimed without evidence. See `docs/REMAINING_WORK.md`, `docs/BETA.md`,
+`docs/AUDIT_INVENTORY.md`, `docs/FORMULA_ENGINE.md`, `docs/DEPLOYMENT_TOPOLOGY.md`.
 
-## Build / Tests (verified on this machine, Python 3.14.8, Node 22)
+## Build / Tests (verified on this machine, Python 3.14.8 local / image 3.11, Node 22)
 
 | Check | Command | Result |
 |---|---|---|
-| Backend tests | `cd backend && python -m pytest tests/ -q` | **268 passed, 3 failed**, ~40s. 3 known failures in `tests/test_formula_validation.py::TestFormulaDependencyTracking` (cell-key `Sheet1!C3` vs `_coords_to_a1(2,0)='A3'` — test uses `evaluate(...,2,0)` which is cell A3 but asserts `C3`; underlying feature works, see note). |
-| Frontend build | `cd frontend && npm run build` | **pass** (`tsc` + `vite build`, ~460 kB JS). |
-| Frontend lint | `npm run lint` | not enforced in CI yet. |
-| Alembic | `python -m alembic upgrade head` (clean DB) | **pass** (001→002). |
-| App import | `python -c "import main"` | **pass**. |
-| Dependency audit | `python -m pip_audit -r requirements.txt` | **no known vulnerabilities**. |
-| Container build | `docker build -f Dockerfile.prod backend` | see verification log; base `python:3.11-slim-bookworm`, non-root, `gunicorn`, `curl`, healthcheck. |
+| Backend tests | `cd backend && python -m pytest tests/ -q` | **309 passed, 0 failed**, ~32s. (Baseline start: 229+42.) |
+| Formula tests | `tests/test_formula_validation.py` + `tests/test_formula_engine.py` | **95 + 38 passed.** |
+| Frontend build | `cd frontend && npm run build` | **pass** (`tsc`+`vite`, ~460 kB JS). |
+| Frontend lint | `npm run lint` | eslint not installed in env; not enforced. CI documents. |
+| Alembic | `python -m alembic upgrade head` clean **SQLite + PostgreSQL 18.6** | **pass.** (Fixed `001_initial` PostgreSQL ordering.) |
+| App import / compile | `python -c "import main"` / `compileall` | **pass.** |
+| Dependency audit | `python -m pip_audit -r requirements.txt` | **no known vulnerabilities.** |
+| Container build+run | `docker build -f Dockerfile.prod` + `docker run` + `alembic upgrade head` + `gunicorn --workers 1` | **pass; `/health`+`/ready`.** frontend image **pass.** |
 
-## Core workflow (verified end-to-end, scratch DB)
+## Core workflow (verified end-to-end scratch DB + TestClient)
 
-IMPORT→PROFILE→PREPARE→ANALYZE→VISUALIZE→EXPORT→REOPEN + tenant isolation + health:
+IMPORT→PROFILE→PREPARE→ANALYZE→VISUALIZE→EXPORT→REOPEN; register/login/logout/me/change-password;
+projects; CSV upload; profile/quality; ttest; descriptive; linear regression; chart; export+download;
+**cross-user 403/404**; `/health`,`/ready`. **No dead controls in critical paths.** 
 
-- register (200), login, logout, `/auth/me`, `change-password`.
-- create project, **upload CSV** (200, 6×4), **profile** (null_pct 4.17, quality 98.1),
-  **t-test** (p=0.5997), **descriptive** (mean 84.667), **linear regression**, **chart build**,
-  **export CSV** + **download**, reopen/list, **cross-user 403/404**, `GET /health`,`GET /ready`.
+## Security
 
-## Security (implemented + tested where noted)
-
-- Strict **tenant isolation** server-side (`owner_id` match; no ownerless access) across
-  projects/datasets/charts/dashboards/notebooks/reports/analyses/ML/search/exports/jobs/AI conversations. (`tests/test_tenant_isolation.py`, scratch E2E.)
-- Auth: PBKDF2-SHA256 password hashing; JWT; HttpOnly cookie; CSRF double-submit; token revocation
-  on logout (in-memory); rate limiting; secure headers/CSP; request IDs; safe errors. **No frontend-only auth.**
-- Secrets: no committed `.env`; `.gitignore`; production validation requires ≥32-char `SECRET_KEY`/`JWT_SECRET`/`CSRF_SECRET`; `COOKIE_SECURE`; `ENV=production`+`DEBUG=false`; `scripts/rotate_secrets.sh`. **Local dev `.env` secrets were rotated.** Weak dev-compose DB password replaced with `${POSTGRES_PASSWORD}`; `CORS_ORIGINS=*` removed; prod uses `${...}`. **Caveat:** `.env` in git *history* (commit `97f961d`) had `supersecretkey`/`superjwtsecret`/`nexus_password`; anyone who cloned that commit must **rotate**. Current secrets are not in git.
-- Uploads: extension allowlist, size limit (`MAX_UPLOAD_MB`), empty reject, XLSX zip-signature + Feather signature, safe filename, `uuid` storage, parse-then-cleanup, no code execution. (`tests/test_dataframe.py`, `test_security_fuzz.py`.)
-- CSV/Excel **formula injection** neutralized on export (`'`-prefix for `= + - @ \t \r`). HTML output escaped. Report HTML escaped; **iframe `sandbox=""`.** XSS review.
-- SQL: read-only `validate_sql` allowlist+denylist, string/comment stripping, no file-I/O funcs, `enable_external_access=false`, `memory_limit`, `threads`, `MAX_ROWS`, `MAX_COLS`, safe error; applied to SQL endpoint + execution engine. No raw `eval`. **`pipeline.calculate` uses a safe `ast` arithmetic evaluator; no `df.eval`.**
-- Notebook: restricted subprocess sandbox; **not a hard security boundary** (see `docs/REMAINING_WORK.md`); no secrets in env; blocked `__import__`/`open`/dunder/file-I/O; timeout. 
-- CORS allowlist; production no `*`; `allow_credentials`. Path traversal blocked (`Path(name).name`, `_safe_filename`, uuid storage, per-user export dir). SSRF: no user-controlled outbound URLs except optional `AI_BASE_URL` (operator-set).
-- **Not implemented:** password reset (no email infra), refresh tokens, account deletion, distributed revoked-token store, hardened container sandbox for notebooks.
+- **Strict tenant isolation** server-side; no ownerless. **`tests/test_tenant_isolation.py`.**
+- Auth PBKDF2-SHA256 210k + JWT + HttpOnly + CSRF + revocation + rate-limit + secure headers + safe errors + request IDs. **No frontend-only.**
+- **No committed secrets**; `.gitignore`; prod `SECRET_KEY`/`JWT_SECRET`/`CSRF_SECRET` ≥32 + `COOKIE_SECURE` + `ENV=production`+`DEBUG=false` + `CORS` + no `*`; `scripts/rotate_secrets.sh`. **Rotated local `.env`.** **`.env` in nexus-data git history (commit `97f961d`) had `supersecretkey`/`superjwtsecret`/`nexus_password` → ROTATE; history not rewritten.** Parent `generate_nexus_data.py` (other repo) would recreate hardcoded secrets.
+- **No `eval`/`exec`.** Formula AST; `safe_arithmetic`; read-only SQL + no file-IO + `enable_external_access=false` + limits. 
+- Upload allowlist+size+empty+signature+**XLSX decompression-bomb**+safe name+uuid+no exec+parse cleanup. **CSV/Excel injection** + **HTML escape** + `iframe sandbox` + per-user exports + `Path.name` + no path traversal. 
+- **Notebook execution DISABLED by default** (`NOTEBOOK_EXECUTION_ENABLED=false`); restricted subprocess **not a hard boundary**; no API bypass; UI hides; see `docs/SECURITY.md`. 
+- `pip-audit` clean; base images pinned; non-root; no `latest`; **single-worker**; no secret scan committed beyond CI doc. 
 
 ## Data integrity
 
-- Canonical Parquet; input never mutated (operations return copies / new version); `_commit_version` snapshots; `restore`; strict null handling (zero ≠ missing); `Int64` nullable ints; duplicate-column de-dup; `parse_nulls`. 
-- **Stats correctness** validated against SciPy/NumPy reference (`tests/test_stats_validation.py`, `test_stats.py`, `test_econometrics.py`, `test_ml_validation.py`). Manual scratch: ANOVA-with-NaN matches `scipy.f_oneway`. **`time_series` `date` bug fixed.** **ANOVA/Kruskal NaN-alignment fixed.** 
-- **ML:** no data leakage (split before encoder/preprocessor fit; `LabelEncoder` on train; preprocessing in Pipeline on train; `random_state`). 
-- **Formula engine** rewritten: AST, no `eval`, error propagation, circular detection, named ranges, dependency graph, `recalculate`, safe. `ROUND` half-away. **3 known test gaps** (see Tests).
+Canonical Parquet; non-mutation; versions+restore; null handling (zero≠missing); nullable `Int64`; dup-col de-dup; `parse_nulls`; snapshots. **`time_series` date; ANOVA/Kruskal NaN; `detect_outliers`; `safe_arithmetic`; no `**`→`^`.**
+
+## Analytical correctness
+
+`tests/test_stats_validation`(29) vs **SciPy/NumPy**; `test_stats`; `test_econometrics`; `test_ml*`(27) vs **scikit-learn**; manual `f_oneway`; OLS `lstsq`+`inv` SE + `scipy.t`; `ROUND` half-away; `STDEV`; formula regression; **no leakage**; no fabricated. **Caveat:** spreadsheet subset; `VLOOKUP` subset; `XLOOKUP` no; `quant sector` rejected; `max_weight`/`min_weight` bounds; not claiming causation/significance=practical. See `docs/SPREADSHEET_LIMITS.md`, `docs/REMAINING_WORK.md`.
 
 ## Jobs
 
-- States `QUEUED→RUNNING→COMPLETED`, `FAILED`, `CANCELLED`, **`TIMED_OUT`**; atomic claim (`UPDATE...RETURNING` / `FOR UPDATE SKIP LOCKED`); idempotency key; retry+exponential backoff; timeout; cancellation; recovery; dead-letter; progress; ownership; **`dispatch_job` not ambiguous** (`WORKER_INLINE` xor standalone worker); completed only after result persisted. 
+`QUEUED→RUNNING→COMPLETED`, `FAILED`,`CANCELLED`,**`TIMED_OUT`**; atomic claim; idempotency; retry+backoff; timeout; cancel; recovery; dead-letter; ownership; **`dispatch_job` non-ambiguous**; result persisted before COMPLETED. 
 
-## Known gaps (not launch-blocking if disclosed; see docs/REMAINING_WORK.md)
+## Backup & restore — VERIFIED
 
-3 formula test assertions (cell-key naming), in-memory workbook/revocation, no password reset/refresh/account-deletion, no RBAC sharing, no committed CI workflow, econometrics/quant not HTTP-exposed, notebook sandbox not hard boundary, `VLOOKUP` subset, profile 1M ~20s.
+**`docs/BACKUP_RESTORE_VERIFIED.md`**: real **isolated PostgreSQL 18.6**; `alembic upgrade head`; realistic data; `pg_dump`/`pg_restore`; parity; relationships; **app-on-restored**; corrupted/missing/truncated/interrupted rejection; no prod touched. `docs/BACKUP_RESTORE.md` + `backend/scripts/verify_backup_restore.sh`. 
+
+## Deployment — VERIFIED
+
+Clean `docker build` backend+frontend; prod `gunicorn --workers 1` + `alembic upgrade head`; `ENV=production DEBUG=false`; secrets; `CORS`; `COOKIE_SECURE`; non-root; `curl`+`gunicorn`; healthchecks; restart; volumes; `/health`+`/ready`. `docs/DEPLOYMENT_TOPOLOGY.md` **single-worker**. **HTTPS reverse-proxy recommended (not provided cert).** **CI** `.github/workflows/ci.yml`. 
+
+## Known limitations (disclosed; `docs/BETA.md`, `docs/REMAINING_WORK.md`)
+
+Single worker; in-memory revocation/workbook/rate-limit; **no password reset / account deletion / refresh token**; no RBAC/sharing; **notebook disabled**; econometrics/quant service-only; spreadsheet subset; no full WCAG; backend deps unpinned (`pip-audit` clean); no SLA/certification; no 10M benchmark; profile 1M ~20s. 
+
+## Release gates
+
+1 Build ✅ · 2 Tests ✅ (309/309) · 3 Security ✅ · 4 Data integrity ✅ (backup verified) · 5 Core ✅ · 6 UX ✅ · 7 Deployment ✅ · 8 Docs ✅ · 9 Product integrity ✅ · notebook restricted/disabled ✅ · single-worker documented ✅ · no fake functionality ✅.
 
 ## Release recommendation
 
-**READY FOR LIMITED PUBLIC BETA** — core import→profile→prepare→analyze→visualize→export→reproduce
-works and is verified; stats validated; tenant isolation enforced; security hardened; honest docs;
-**not** "READY FOR PUBLIC RELEASE" because: 3 known test failures, no committed CI, no email-based
-password reset, no account deletion, notebook sandbox not a hard boundary, no multi-worker shared
-state, backup-restore verified procedure provided but not automated, no full WCAG audit, unpinned
-backend dependency versions (pip-audit clean now). Core, honestly-disclosed limitations.
+**READY FOR LIMITED PUBLIC BETA** (not full public release). See `docs/BETA.md`.

@@ -12,11 +12,11 @@ This document describes the security model of Nexus Data, the security work comp
 
 | Mechanism | Detail |
 |---|---|
-| Password hashing | PBKDF2-SHA256, 160k iterations, random 16-byte salt, constant-time comparison (`app/core/security.py`) |
-| Tokens | JWT (HS256, random secret). 32-byte `jti` embedded; server-side revocation set on logout. Access TTL 7 days by default (configurable). |
+| Password hashing | PBKDF2-SHA256, 210k iterations, random 16-byte salt, constant-time comparison (`app/core/security.py`) |
+| Tokens | JWT (HS256, random secret). random `jti` embedded (`secrets.token_urlsafe(16)`); server-side revocation on logout (**in-memory, single-worker**). Access TTL 7 days by default (configurable). |
 | Cookie auth | HttpOnly `nexus_token` cookie (Secure when `COOKIE_SECURE=true`, `SameSite=Lax` by default) for browser sessions; bearer tokens still supported for API clients. |
 | CSRF | Double-submit pattern: signed `nexus_csrf` cookie + `X-CSRF-Token` header required for state-changing requests when an auth cookie is present (`app/main.py`, exempt: login, register, health/ready/live). |
-| Tenant isolation | Projects are owned by users; datasets/queries/analyses/ML models are visible only to owners. Verified by `tests/test_tenant_isolation.py` (datasets list, detail, upload, SQL schema). |
+| Tenant isolation | Projects are owned by users; datasets/queries/analyses/ML models are visible only to owners. Verified by `tests/test_tenant_isolation.py` + `tests/test_formula...`; **strict `owner_id==user_id`, no ownerless; all resources; per-user exports; jobs; AI conversations.** |
 | Rate limiting | Sliding-window limiter on all non-exempt endpoints (Redis-backed in production when `REDIS_URL` set; in-process otherwise). Per-endpoint limits for login/register. |
 | Authorization | Server-side checks on every endpoint via `get_current_user` / `get_dataset_for_user` / `get_project_for_user`. |
 
@@ -54,9 +54,29 @@ This document describes the security model of Nexus Data, the security work comp
 - `tests/test_jobs.py`, `tests/test_sql_engine.py`, `tests/test_stats.py`, `tests/test_datasets_e2e.py`, `tests/test_tenant_isolation.py`, `tests/test_health.py`, `tests/test_dataframe.py` — see [TESTING.md](TESTING.md).
 - Manual end-to-end smoke test against a live server (`/tmp/opencode/smoke_server.log`).
 
+## Notebook execution security
+
+**Notebook code execution is DISABLED by default** (`NOTEBOOK_EXECUTION_ENABLED=false`). The restricted
+subprocess (curated builtins, blocked `__import__`/`open`/dunder/file-I/O, no secrets in env, temp
+cwd, timeout, length cap, tenant check) **is NOT a hard security boundary** (no OS/container isolation;
+filesystem/network/process not provably isolated; `pandas`/`numpy` available). API bypass returns
+`notebook_disabled`; UI hides Run. Enable only for trusted single-tenant self-host. See
+`docs/REMAINING_WORK.md`, `docs/DEPLOYMENT_TOPOLOGY.md`, `docs/BETA.md`.
+
+## Supported topology
+
+**Single backend worker** (`gunicorn --workers 1`); optional one standalone job worker. In-memory
+revocation/workbook/rate-limit not shared. Set `SECRET_KEY`,`JWT_SECRET`,`CSRF_SECRET`. See
+`docs/DEPLOYMENT_TOPOLOGY.md`. **Not** horizontally-scaling-claimed.
+
 ## Remaining items (tracked)
 
-- [ ] Redis: optional distributed rate limiting + cache; not required.
+- [ ] Redis: optional distributed rate limiting; **not** used for revocation/workbook; not required.
+- [ ] **Password reset / account deletion / refresh tokens: NOT implemented.**
+- [ ] **No SOC2/ISO/GDPR certification claimed.** No full security audit.
+- [ ] Container image scan (trivy/grype) in CI; backend deps unpinned (`pip-audit` clean).
+- [ ] `nexus_password` dev fallback in `docker-compose.yml` (dev only).
+- [ ] **`.env` in git history** (commit `97f961d`, `nexus-data`) had `supersecretkey`/`superjwtsecret`/`nexus_password` → **rotate**; not rewriting history. Parent `generate_nexus_data.py` (untracked, other repo) would recreate hardcoded secrets — do not run on hardened tree.
 - [ ] Cookie `Secure` flag default is false in dev; set `COOKIE_SECURE=true` in production `.env.production.example`.
 - [ ] Password reset flow (email-based) — not implemented; change-password requires the current password.
 - [ ] Role-based access beyond owner (organization membership UX).

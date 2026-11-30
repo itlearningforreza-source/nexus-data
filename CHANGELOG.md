@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased — Final Beta Hardening (limited public beta)
+
+- **Formula engine:** resolved 3 remaining `test_formula_validation` failures; **all 95 formula + 38 regression tests pass**; **explicit contract**: `evaluate()` pure (returns `FormulaError`, never raises incl. parser errors) vs `set_formula()`/`set_cell('=...')` stateful; `_coords_to_a1`/`_a1_to_coords` verified matrix (`=A1+A2`@(2,0)→**A3**); `recalculate` rebuilds dependency graph from stored formulas, persists, topological order, `Sheet!A1` keys; `docs/FORMULA_ENGINE.md`; added `tests/test_formula_engine.py`.
+- **Notebook security:** **`NOTEBOOK_EXECUTION_ENABLED` default false**; `/notebooks/run-cell`→`notebook_disabled`; `/notebooks/execution-status`; UI hides Run; length cap; tenant; documented **not a hard sandbox**; `execute_cell` returns disabled. 
+- **Deployment topology:** **single worker** (`gunicorn --workers 1`); documented in-memory non-shared state; `docs/DEPLOYMENT_TOPOLOGY.md`. 
+- **Backup/restore VERIFIED on real PostgreSQL 18.6** (isolated): `pg_dump`/`pg_restore`, parity, relationships, app-on-restored, corrupted/missing/truncated/interrupted rejection; **FIX `001_initial` `organization_users`→`users` ordering for PostgreSQL**; `docs/BACKUP_RESTORE_VERIFIED.md`. 
+- **Data engine:** `time_series` date; ANOVA/Kruskal NaN; `detect_outliers`; `safe_arithmetic`; nullable `Int64`; XLSX **decompression-bomb**; CSV injection; `_match...`. 
+- **ML:** no leakage. **Quant:** `max_weight`/`min_weight` bounds; `sector_constraints` rejected; synthetic-control `except`. 
+- **Docs:** `docs/BETA.md`, `docs/FORMULA_ENGINE.md`, `docs/DEPLOYMENT_TOPOLOGY.md`, `docs/BACKUP_RESTORE_VERIFIED.md`; corrected `SECURITY.md` (PBKDF2 210k), `REMAINING_WORK`, honest; `RELEASE_READINESS`. 
+
 ## 2.0.0 — Remediation & Engineering Evolution
 
 This is a major remediation release. Notable changes:

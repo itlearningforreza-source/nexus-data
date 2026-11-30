@@ -57,8 +57,34 @@ def validate_upload(filename: str, content: bytes) -> tuple[str, str, str]:
             raise ValidationError("Invalid XLSX file: missing zip signature.")
     if ext == ".feather" and not (content[:4] == b"FEA1"):
         raise ValidationError("Invalid Feather file: missing signature.")
+    # decompression-bomb protection for zip-based formats (XLSX)
+    if ext == ".xlsx":
+        _reject_zip_bomb(content, max_bytes)
     store_id = uuid.uuid4().hex + ext
     return safe_name, ext, store_id
+
+
+def _reject_zip_bomb(content: bytes, max_bytes: int) -> None:
+    """Reject XLSX (zip) whose total UNCOMPRESSED size exceeds a cap."""
+    import io
+    import zipfile
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as zf:
+            total = sum(info.file_size for info in zf.infolist())
+            # cap uncompressed at 20x the upload limit (and at least 200MB)
+            cap = max(max_bytes * 20, 200 * 1024 * 1024)
+            if total > cap:
+                raise ValidationError(
+                    f"XLSX contents too large uncompressed (possible decompression bomb). Limit {cap // (1024*1024)} MB."
+                )
+            # also guard against absurd compression ratios
+            comp = max(sum(info.compress_size for info in zf.infolist()), 1)
+            if total / comp > 1000 and total > 50 * 1024 * 1024:
+                raise ValidationError("XLSX suspicious compression ratio (possible decompression bomb).")
+    except zipfile.BadZipFile:
+        raise ValidationError("Invalid XLSX file: not a valid zip.")
+    except ValidationError:
+        raise
 
 
 def store_incoming(content: bytes, store_id: str) -> Path:

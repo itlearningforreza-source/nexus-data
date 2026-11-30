@@ -170,13 +170,26 @@ class QuantFinanceEngine:
         
         # Additional constraints
         additional_constraints = []
-        if "max_weight" in constraints:
-            # This would need individual upper bounds in bounds
-            pass
-        if "min_weight" in constraints:
-            pass
-        if "sector_constraints" in constraints:
-            pass
+        # max_weight / min_weight applied as per-asset bounds (scalar or per-asset list)
+        if "max_weight" in constraints or "min_weight" in constraints:
+            max_w = constraints.get("max_weight", 1.0)
+            min_w = constraints.get("min_weight", 0.0)
+            def _pa(v, n, default):
+                if isinstance(v, (int, float)):
+                    return [float(v)] * n
+                if isinstance(v, list) and len(v) == n:
+                    return [float(x) for x in v]
+                return [default] * n
+            maxs = _pa(max_w, n_assets, 1.0)
+            mins = _pa(min_w, n_assets, 0.0)
+            merged = []
+            for i, (lo, hi) in enumerate(bounds):
+                merged.append((max(mins[i], lo if lo is not None else mins[i]),
+                               min(maxs[i], hi if hi is not None else maxs[i])))
+            bounds = merged
+        if "sector_constraints" in constraints and constraints["sector_constraints"]:
+            from app.core.errors import ValidationError
+            raise ValidationError("sector_constraints are not supported in this release.")
         
         all_constraints = [weight_sum_constraint] + additional_constraints
         

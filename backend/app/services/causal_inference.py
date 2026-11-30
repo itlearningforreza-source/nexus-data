@@ -802,8 +802,8 @@ class CausalInferenceEngine:
                 placebo_synthetic = data.loc[post_period, other_donors].values @ w_placebo
                 placebo_effect = np.mean(data.loc[post_period, donor].values - placebo_synthetic)
                 placebo_effects.append(placebo_effect)
-            except:
-                pass
+            except Exception:
+                continue  # skip donor units that cannot be solved; placebo p uses valid units
         
         p_value = np.mean([abs(pe) >= abs(avg_effect) for pe in placebo_effects]) if placebo_effects else 0.5
         

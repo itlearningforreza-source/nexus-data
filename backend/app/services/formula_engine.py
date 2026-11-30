@@ -1687,7 +1687,10 @@ class FormulaEngine:
         if cache_key in self._cache:
             ast = self._cache[cache_key]
         else:
-            ast = self.parser.parse(formula)   # parser errors raise FormulaError
+            try:
+                ast = self.parser.parse(formula)   # parser errors -> returned FormulaError
+            except FormulaError as e:
+                return e
             self._cache[cache_key] = ast
         context = FormulaContext(
             workbook=self.workbook,
@@ -1916,7 +1919,13 @@ class FormulaEngine:
         return self._reverse_deps.get(cell_key, set())
 
     def recalculate(self, changed_cells: list[tuple[str, int, int]]) -> dict[str, Any]:
-        """Recalculate dependents; returns { 'Sheet!A1': value }."""
+        """Recalculate dependents; returns { 'Sheet!A1': value }.
+
+        Rebuilds the dependency graph from stored workbook formulas first, so
+        this is correct regardless of which FormulaEngine instance recorded
+        them, then re-evaluates in topological order. Results are persisted.
+        """
+        self._rebuild_dependencies()
         to_recalc: set[str] = set()
         for sheet, row, col in changed_cells:
             cell_key = f"{sheet}!{_coords_to_a1(row, col)}"
@@ -1938,6 +1947,28 @@ class FormulaEngine:
                 self.workbook.set_cell_value(sheet, row, col, stored)
                 results[cell_key] = stored
         return results
+
+    def _rebuild_dependencies(self) -> None:
+        self._dependency_graph.clear()
+        self._reverse_deps.clear()
+        for sheet_name, sheet_formulas in self.workbook.formulas.items():
+            for (r, c), formula in list(sheet_formulas.items()):
+                cell_key = f"{sheet_name}!{_coords_to_a1(r, c)}"
+                try:
+                    ast = self.parser.parse(formula)
+                except FormulaError:
+                    continue
+                self._update_dependencies(cell_key, ast)
+        # also catch cells holding '=...' without a formulas-map entry
+        for sheet_name, sheet in self.workbook.sheets.items():
+            for (r, c), raw in list(sheet.cells.items()):
+                if isinstance(raw, str) and raw.startswith('=') and (r, c) not in self.workbook.formulas.get(sheet_name, {}):
+                    cell_key = f"{sheet_name}!{_coords_to_a1(r, c)}"
+                    try:
+                        ast = self.parser.parse(raw)
+                    except FormulaError:
+                        continue
+                    self._update_dependencies(cell_key, ast)
 
     def _get_all_dependents(self, cell_key: str) -> set[str]:
         result: set[str] = set()

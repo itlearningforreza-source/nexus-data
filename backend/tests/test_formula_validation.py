@@ -529,31 +529,32 @@ class TestFormulaDependencyTracking:
         assert result == 30
 
         # Check dependencies
-        deps = self.engine.get_dependencies("Sheet1!C3")
+        deps = self.engine.get_dependencies("Sheet1!A3")
         assert "Sheet1!A1" in deps
         assert "Sheet1!A2" in deps
 
     def test_dependents_tracking(self):
         self.wb.set_cell(self.sheet, 0, 0, 10)
         self.wb.set_cell(self.sheet, 1, 0, 20)
-        self.engine.evaluate("=A1+A2", self.sheet, 2, 0)  # C3
-        self.engine.evaluate("=A1*2", self.sheet, 3, 0)   # C4
+        self.engine.evaluate("=A1+A2", self.sheet, 2, 0)  # (2,0) == A3
+        self.engine.evaluate("=A1*2", self.sheet, 3, 0)   # (3,0) == A4
 
         dependents = self.engine.get_dependents("Sheet1!A1")
-        assert "Sheet1!C3" in dependents
-        assert "Sheet1!C4" in dependents
+        assert "Sheet1!A3" in dependents
+        assert "Sheet1!A4" in dependents
 
     def test_recalculation_on_change(self):
         self.wb.set_cell(self.sheet, 0, 0, 10)
         self.wb.set_cell(self.sheet, 1, 0, 20)
-        self.engine.evaluate("=A1+A2", self.sheet, 2, 0)  # C3 = 30
+        # set_formula is the stateful API: it stores the formula so it can recalc.
+        self.wb.set_formula(self.sheet, 2, 0, "=A1+A2")  # (2,0) == A3
 
         # Change A1
         self.wb.set_cell(self.sheet, 0, 0, 15)
         # Recalculate dependents
         recalc = self.engine.recalculate([("Sheet1", 0, 0)])
-        assert "Sheet1!C3" in recalc
-        assert recalc["Sheet1!C3"] == 35  # 15 + 20
+        assert "Sheet1!A3" in recalc  # (2,0) == A3
+        assert recalc["Sheet1!A3"] == 35  # 15 + 20
 
 
 class TestFormulaNamedRanges:

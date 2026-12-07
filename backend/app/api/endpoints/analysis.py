@@ -143,6 +143,47 @@ def models(dataset_id: str | None = None, user=Depends(get_current_user), db: Se
                         "created_at": m.created_at.isoformat() if m.created_at else None} for m in models]}
 
 
+@ML_ROUTER.post("/persist")
+def persist_model(dataset_id: str, payload: MLRequest, user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """Train a single model and persist its full artifact for later /ml/predict."""
+    import os
+    from app.core.config import settings
+    ds = get_dataset_for_user(db, dataset_id, user.id)
+    df = load_dataset_df(ds)
+    out_dir = os.path.join(settings.CACHE_PATH, "models")
+    os.makedirs(out_dir, exist_ok=True)
+    model_path = os.path.join(out_dir, f"{ds.id}_{(payload.target or 'target').replace(os.sep,'_')}.joblib")
+    try:
+        meta = ml_service.fit_and_persist(df, target=payload.target, features=payload.features,
+                                           task=payload.task, path=model_path)
+    except ValidationError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise ValidationError(f"Training failed: {str(exc)[:400]}") from exc
+    model = MLModel(dataset_id=ds.id, name=f"Model on {payload.target}", task=meta["task"],
+                    target=payload.target, metrics={}, feature_importance=[], path=meta["path"])
+    db.add(model); db.commit(); db.refresh(model)
+    return {"model_id": model.id, "path": meta["path"], "task": meta["task"], "features": meta["features"]}
+
+
+@ML_ROUTER.post("/predict")
+def predict(model_id: str, dataset_id: str, user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """Predict on a dataset using a previously persisted model artifact (no retraining)."""
+    model = db.query(MLModel).filter(MLModel.id == model_id).first()
+    if not model or not model.path or model.path == "auto":
+        raise ValidationError("Model not found or has no persisted artifact. Use /ml/persist first.")
+    # tenant isolation: model's dataset + requested dataset must belong to user
+    get_dataset_for_user(db, model.dataset_id, user.id)
+    ds = get_dataset_for_user(db, dataset_id, user.id)
+    df = load_dataset_df(ds)
+    try:
+        return ml_service.predict_with_model(model.path, df)
+    except ValidationError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise ValidationError(f"Prediction failed: {str(exc)[:400]}") from exc
+
+
 @ML_ROUTER.get("/tasks")
 def tasks_info(user=Depends(get_current_user)):
     return {"tasks": {k: {"models": v["models"], "metrics": v["metrics"]} for k, v in ml_service.TASKS.items()}}

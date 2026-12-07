@@ -41,7 +41,7 @@ def register(payload: AuthRegister, request: Request, db: Session = Depends(get_
     db.add(user)
     db.commit()
     db.refresh(user)
-    token = create_access_token(user.id)
+    token = create_access_token(user.id, extra={"tv": user.token_version})
     db.add(AuditLog(**audit_log_entry(user.id, None, "auth.register", "user", user.id, {"email": user.email})))
     db.commit()
     response = JSONResponse({"access_token": token, "token_type": "bearer", "user": _user_dict(user)})
@@ -62,7 +62,7 @@ def login(payload: AuthLogin, request: Request, db: Session = Depends(get_db)):
     user.last_login = _dt.utcnow()
     db.add(AuditLog(**audit_log_entry(user.id, None, "auth.login", "user", user.id)))
     db.commit()
-    token = create_access_token(user.id)
+    token = create_access_token(user.id, extra={"tv": user.token_version})
     response = JSONResponse({"access_token": token, "token_type": "bearer", "user": _user_dict(user)})
     set_auth_cookies(response, token)
     return response
@@ -84,19 +84,56 @@ def logout(request: Request, db: Session = Depends(get_db)):
     response = JSONResponse({"ok": True})
     clear_auth_cookies(response)
     if user_id:
+        # Persistent revocation: bump token_version so ALL previously issued
+        # tokens for this user are invalidated across restarts/workers.
+        user = db.query(User).filter(User.id == user_id).first()
+        if user is not None:
+            user.token_version = int(getattr(user, "token_version", 0) or 0) + 1
         db.add(AuditLog(**audit_log_entry(user_id, None, "auth.logout", "user", user_id)))
         db.commit()
     return response
 
 
+@router.post("/logout-all")
+def logout_all(request: Request, user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """Revoke ALL previously issued tokens for this user (persistent) + clear cookies."""
+    user.token_version = int(getattr(user, "token_version", 0) or 0) + 1
+    token = get_current_token(request)
+    if token is None:
+        auth_header = request.headers.get("authorization", "")
+        if auth_header.lower().startswith("bearer "):
+            token = auth_header[7:].strip()
+    if token:
+        revoke_token(token)
+    db.add(AuditLog(**audit_log_entry(user.id, None, "auth.logout_all", "user", user.id)))
+    db.commit()
+    response = JSONResponse({"ok": True, "token_version": user.token_version})
+    clear_auth_cookies(response)
+    return response
+
+
 @router.post("/change-password")
-def change_password(payload: ChangePassword, user=Depends(get_current_user), db: Session = Depends(get_db)):
+def change_password(payload: ChangePassword, request: Request, user=Depends(get_current_user), db: Session = Depends(get_db)):
     if not verify_password(payload.current_password, user.password_hash):
         raise ValidationError("Current password is incorrect.")
     user.password_hash = hash_password(payload.new_password)
+    # Security: invalidate ALL previously issued tokens for this user by bumping
+    # token_version. Then re-issue a fresh token for THIS session so it stays
+    # logged in; every OTHER session + the old current token are revoked.
+    user.token_version = int(getattr(user, "token_version", 0) or 0) + 1
+    old_token = get_current_token(request)
+    if old_token is None:
+        auth_header = request.headers.get("authorization", "")
+        if auth_header.lower().startswith("bearer "):
+            old_token = auth_header[7:].strip()
     db.add(AuditLog(**audit_log_entry(user.id, None, "auth.change_password", "user", user.id)))
     db.commit()
-    return {"ok": True, "changed_at": _utcnow_iso()}
+    if old_token:
+        revoke_token(old_token)
+    new_token = create_access_token(user.id, extra={"tv": user.token_version})
+    response = JSONResponse({"ok": True, "changed_at": _utcnow_iso()})
+    set_auth_cookies(response, new_token)
+    return response
 
 
 @router.get("/me")
@@ -138,5 +175,5 @@ def _user_dict(u: User) -> dict:
 
 
 def _utcnow_iso() -> str:
-    from datetime import datetime as _dt
-    return _dt.utcnow().isoformat()
+    from datetime import datetime as _dt, timezone
+    return _dt.now(timezone.utc).replace(tzinfo=None).isoformat()

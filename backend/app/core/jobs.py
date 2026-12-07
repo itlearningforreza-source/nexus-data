@@ -5,7 +5,7 @@ import threading
 import traceback
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional
 
 from sqlalchemy import text, func
@@ -76,8 +76,8 @@ def create_job(
         idempotency_key=meta.idempotency_key,
         max_retries=meta.max_retries,
         timeout_seconds=meta.timeout,
-        created_at=datetime.utcnow(),
-        scheduled_at=datetime.utcnow(),  # Immediately schedulable
+        created_at=datetime.now(timezone.utc).replace(tzinfo=None),
+        scheduled_at=datetime.now(timezone.utc).replace(tzinfo=None),  # Immediately schedulable
     )
     db.add(job)
     db.commit()
@@ -92,7 +92,7 @@ def update_job(db: Session, job_id: str, **fields) -> Job | None:
     for k, v in fields.items():
         if hasattr(job, k):
             setattr(job, k, v)
-    job.updated_at = datetime.utcnow()
+    job.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
     db.commit()
     db.refresh(job)
     return job
@@ -105,7 +105,7 @@ def claim_next_job(db: Session, worker_id: str, max_jobs: int = 1) -> list[Job]:
     uses ``SELECT ... FOR UPDATE SKIP LOCKED``. Both are atomic, so two
     workers can never claim the same job.
     """
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     # NOTE: SQLAlchemy persists SQLEnum members by name ("QUEUED"), while the
     # ORM accepts enum members — use .name for the raw-SQL paths.
     params = {
@@ -160,20 +160,20 @@ def release_job(db: Session, job_id: str, worker_id: str) -> bool:
     job.status = JobStatus.QUEUED
     job.worker_id = None
     job.started_at = None
-    job.updated_at = datetime.utcnow()
+    job.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
     db.commit()
     return True
 
 
 def _mark_job_completed(db: Session, job_id: str, job: Job | None, result: Any) -> None:
     if job is not None and job.cancel_requested:
-        update_job(db, job_id, status=JobStatus.CANCELLED, completed_at=datetime.utcnow())
+        update_job(db, job_id, status=JobStatus.CANCELLED, completed_at=datetime.now(timezone.utc).replace(tzinfo=None))
     else:
         update_job(
             db, job_id,
             status=JobStatus.COMPLETED,
             result=result if not isinstance(result, Exception) else None,
-            completed_at=datetime.utcnow(),
+            completed_at=datetime.now(timezone.utc).replace(tzinfo=None),
             progress=100.0,
         )
 
@@ -188,7 +188,7 @@ def run_job_inline(job_id: str, fn: Callable[[dict[str, Any]], Any]) -> None:
             return
         if job.status == JobStatus.CANCELLED or job.cancel_requested:
             return
-        update_job(db, job_id, status=JobStatus.RUNNING, started_at=datetime.utcnow(), worker_id=_WORKER_ID)
+        update_job(db, job_id, status=JobStatus.RUNNING, started_at=datetime.now(timezone.utc).replace(tzinfo=None), worker_id=_WORKER_ID)
         payload = job.payload or {}
         try:
             result = fn(payload)
@@ -212,9 +212,9 @@ def run_job_async(job_id: str, fn: Callable[[dict[str, Any]], Any]) -> None:
             if not job:
                 return
             if job.status == JobStatus.CANCELLED or job.cancel_requested:
-                update_job(db, job_id, status=JobStatus.CANCELLED, completed_at=datetime.utcnow())
+                update_job(db, job_id, status=JobStatus.CANCELLED, completed_at=datetime.now(timezone.utc).replace(tzinfo=None))
                 return
-            update_job(db, job_id, status=JobStatus.RUNNING, started_at=datetime.utcnow(), worker_id=_WORKER_ID)
+            update_job(db, job_id, status=JobStatus.RUNNING, started_at=datetime.now(timezone.utc).replace(tzinfo=None), worker_id=_WORKER_ID)
             payload = job.payload or {}
             try:
                 result = fn(payload)
@@ -250,7 +250,7 @@ def handle_job_failure(db: Session, job_id: str, exc: Exception) -> None:
         job.status = JobStatus.QUEUED
         job.worker_id = None
         job.started_at = None
-        job.scheduled_at = datetime.utcnow() + timedelta(seconds=delay)
+        job.scheduled_at = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(seconds=delay)
         job.error = {
             "message": str(exc),
             "traceback": traceback.format_exc(),
@@ -266,7 +266,7 @@ def handle_job_failure(db: Session, job_id: str, exc: Exception) -> None:
             "retry_count": job.retry_count,
             "max_retries_exceeded": True,
         }
-        job.completed_at = datetime.utcnow()
+        job.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
         logger.error(f"Job {job_id} failed permanently after {job.max_retries} retries")
     db.commit()
 
@@ -330,7 +330,7 @@ def cancel_job(db: Session, job_id: str, user_id: int | None = None) -> bool:
         return False
     if job.status in (JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED, JobStatus.TIMED_OUT):
         return False
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     if job.status == JobStatus.RUNNING:
         # Cooperative: the runner checks this flag before and after execution.
         job.cancel_requested = True
@@ -360,7 +360,7 @@ def enforce_job_timeouts(db: Session, grace_seconds: float = 30.0) -> int:
 
     Called by the worker poll loop and on startup. Returns count failed.
     """
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     jobs = db.query(Job).filter(Job.status == JobStatus.RUNNING, Job.started_at.isnot(None)).all()
     failed = 0
     for job in jobs:
@@ -385,7 +385,7 @@ def recover_abandoned_jobs(db: Session) -> int:
 
     Grace is timeout + 5 minutes so legitimately long jobs are not duplicated.
     """
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     jobs = db.query(Job).filter(Job.status == JobStatus.RUNNING, Job.worker_id.isnot(None)).all()
     recovered = 0
     for job in jobs:
@@ -403,7 +403,7 @@ def recover_abandoned_jobs(db: Session) -> int:
 
 def cleanup_stale_jobs(db: Session, max_age_hours: int = 24) -> int:
     """Delete old completed/failed/cancelled jobs (retention policy)."""
-    cutoff = datetime.utcnow() - timedelta(hours=max_age_hours)
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=max_age_hours)
     deleted = db.query(Job).filter(
         Job.status.in_([JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED, JobStatus.TIMED_OUT]),
         Job.completed_at < cutoff,
@@ -432,7 +432,7 @@ def retry_failed_job(db: Session, job_id: str, user_id: int | None = None) -> Jo
     job.completed_at = None
     job.started_at = None
     job.worker_id = None
-    job.scheduled_at = datetime.utcnow()
+    job.scheduled_at = datetime.now(timezone.utc).replace(tzinfo=None)
     job.error = None
     db.commit()
     return job

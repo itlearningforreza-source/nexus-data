@@ -62,13 +62,16 @@ class Settings(BaseSettings):
     AI_BASE_URL: str | None = os.getenv("AI_BASE_URL")
     AI_MODEL: str = os.getenv("AI_MODEL", "gpt-4o-mini")
     AI_ENABLED: bool = bool(os.getenv("AI_API_KEY") and os.getenv("AI_BASE_URL"))
+    # Fase 2 (C7): when False (default), do NOT send raw cell values / top categories
+    # to the external LLM; only numeric computed facts. Opt-in to share raw values.
+    AI_ALLOW_RAW_VALUES: bool = os.getenv("AI_ALLOW_RAW_VALUES", "false").lower() == "true"
 
     WORKER_INLINE: bool = os.getenv("WORKER_INLINE", "true").lower() == "true"
 
     # NOTEBOOK EXECUTION SECURITY: server-side arbitrary Python in a restricted
     # subprocess is NOT a hard security sandbox. Disabled by default. Enable only
     # for trusted, single-tenant/self-hosted deployments after review. Never
-    # expose to untrusted multi-tenant users. See docs/SECURITY.md.
+    # expose to untrusted multi-tenant users. See SECURITY.md.
     NOTEBOOK_EXECUTION_ENABLED: bool = os.getenv("NOTEBOOK_EXECUTION_ENABLED", "false").lower() == "true"
     
     # SECURITY: CORS_ORIGINS must be explicitly configured in production
@@ -130,6 +133,8 @@ class Settings(BaseSettings):
                 errors.append("SECRET_KEY must be set to a strong random value (>= 32 chars) in production")
             if not self.JWT_SECRET or len(self.JWT_SECRET) < 32:
                 errors.append("JWT_SECRET must be set to a strong random value (>= 32 chars) in production")
+            if self.CSRF_ENABLED and (not self.CSRF_SECRET or len(self.CSRF_SECRET) < 32):
+                errors.append("CSRF_SECRET must be set to a strong random value (>= 32 chars) in production when CSRF is enabled")
             if self.SECRET_KEY and self.JWT_SECRET and self.SECRET_KEY == self.JWT_SECRET:
                 warnings_list.append("SECRET_KEY and JWT_SECRET should be different values")
             if self.COOKIE_SAMESITE not in ("lax", "strict", "none"):

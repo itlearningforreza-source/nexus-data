@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import html
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
@@ -87,7 +87,7 @@ def export_report(report_id: str, fmt: str = "html", user=Depends(get_current_us
         from app.core.errors import ValidationError
         raise ValidationError("format must be 'html' or 'pdf'.")
     blocks = _render_sections(r.sections, db, user)
-    report_meta = {"name": r.name, "generated_at": datetime.utcnow().isoformat()}
+    report_meta = {"name": r.name, "generated_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat()}
     if fmt == "pdf":
         path, fname = export_service.report_export_pdf(report_meta, blocks, user_id=user.id)
     else:

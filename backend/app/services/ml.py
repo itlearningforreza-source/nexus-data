@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 from typing import Any
 
@@ -370,3 +371,91 @@ TASKS = {
         "metrics": ["anomalies_count"],
     },
 }
+
+def fit_and_persist(df: pd.DataFrame, *, target: str, features: list[str] | None = None,
+                    task: str | None = None, path: str, algorithm: str | None = None,
+                    test_size: float = 0.25, random_state: int = 42) -> dict[str, Any]:
+    """Train a single pipeline (no leakage), persist full artifact (joblib), return metadata."""
+    import os
+    import joblib
+
+    if target not in df.columns:
+        raise ValidationError(f"Target column '{target}' not found in the dataset.")
+    infer_task = task
+    if not infer_task:
+        n = df[target].nunique(dropna=True)
+        infer_task = "regression" if (pd.api.types.is_numeric_dtype(df[target]) and (n > 12 or str(df[target].dtype).startswith("float"))) else "classification"
+    if infer_task in ("clustering", "anomaly"):
+        raise ValidationError("fit_and_persist supports regression/classification only.")
+    if features is None:
+        features = [c for c in df.columns if c != target][:30]
+    features = [c for c in features if c != target]
+    missing = [c for c in features if c not in df.columns]
+    if missing:
+        raise ValidationError(f"Unknown feature column(s): {', '.join(missing)}")
+    if not features:
+        raise ValidationError("No usable feature columns.")
+
+    X, y_raw = _prepare_xy(df, target, features, infer_task)
+    idx = X.index.intersection(y_raw.index)
+    X, y_raw = X.loc[idx], y_raw.loc[idx]
+    valid = pd.Series(True, index=X.index)
+    for c in features:
+        if str(df[c].dtype) not in ("object", "category") or df[c].nunique() > 50:
+            valid = valid & pd.to_numeric(X[c], errors="coerce").notna()
+        else:
+            valid = valid & X[c].notna()
+    X, y_raw = X[valid], y_raw[valid]
+    if len(X) < 10:
+        raise ValidationError("Too few clean observations to train a model (need >= 10).")
+
+    stratify = y_raw.astype(str) if infer_task == "classification" else None
+    X_train, X_test, y_train, y_test = train_test_split(X, y_raw, test_size=test_size, random_state=random_state, stratify=stratify)
+
+    le = None
+    if infer_task == "classification":
+        le = LabelEncoder()
+        y_train = pd.Series(le.fit_transform(y_train.astype(str)), index=y_train.index)
+        _ = _safe_label_transform(le, y_test.astype(str))  # validate mapping exists
+
+    pre = _build_preprocessor(features, X_train)
+    table = CLASSIFIERS if infer_task == "classification" else REGRESSORS
+    algorithm = algorithm or next(iter(table))
+    if algorithm not in table:
+        raise ValidationError(f"Unknown algorithm '{algorithm}'.")
+    pipe = SkPipeline([("pre", pre), ("model", table[algorithm]())])
+    pipe.fit(X_train, y_train)
+
+    bundle = {"pipe": pipe, "task": infer_task, "target": target, "features": features,
+              "label_encoder": le, "algorithm": algorithm}
+    path = os.fspath(path)
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    joblib.dump(bundle, path)
+    return {"path": path, "task": infer_task, "target": target, "features": features,
+            "algorithm": algorithm, "n_train": int(len(X_train)), "n_test": int(len(X_test))}
+
+
+def load_model(path: str) -> dict[str, Any]:
+    import joblib
+    return joblib.load(path)
+
+
+def predict_with_model(model, df: pd.DataFrame) -> dict[str, Any]:
+    """Predict on a new DataFrame using a persisted bundle (or in-memory bundle)."""
+    bundle = load_model(model) if isinstance(model, (str, os.PathLike)) else model
+    pipe = bundle["pipe"]
+    features = bundle["features"]
+    missing = [f for f in features if f not in df.columns]
+    if missing:
+        raise ValidationError(f"Missing feature column(s): {', '.join(missing)}")
+    X = df[features].copy()
+    pred = pipe.predict(X)
+    le = bundle.get("label_encoder")
+    if bundle["task"] == "classification" and le is not None:
+        try:
+            pred = le.inverse_transform(pred.astype(int))
+        except Exception:
+            pass
+    preds = [p.item() if hasattr(p, "item") else p for p in list(pred)]
+    return {"task": bundle["task"], "n": len(preds), "predictions": preds}

@@ -54,26 +54,6 @@ services:
       - VITE_API_URL=http://localhost:8000
     command: npm run dev -- --host 0.0.0.0
 
-  worker:
-    build:
-      context: ./backend
-    environment:
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-nexus}:${POSTGRES_PASSWORD:-nexus_password}@db:5432/${POSTGRES_DB:-nexus_data}
-      - SECRET_KEY=${SECRET_KEY}
-      - JWT_SECRET=${JWT_SECRET}
-      - STORAGE_PATH=/app/storage
-      - CACHE_PATH=/app/cache
-      - EXPORT_PATH=/app/exports
-    volumes:
-      - ./backend:/app
-      - backend_storage:/app/storage
-      - backend_cache:/app/cache
-      - backend_exports:/app/exports
-    depends_on:
-      db:
-        condition: service_healthy
-    command: python -m app.workers.worker_runner --poll 2.0
-
 volumes:
   postgres_data:
   backend_storage:

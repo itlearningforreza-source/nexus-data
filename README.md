@@ -44,4 +44,4 @@ Development servers, Postgres via `docker-compose.yml`, production via `docker-c
 
 ## License
 
-See [LICENSE](LICENSE) (MIT). See [docs/PRIVACY.md](docs/PRIVACY.md), [docs/TERMS.md](docs/TERMS.md), [docs/SECURITY.md](SECURITY.md).
+See [LICENSE](LICENSE) (MIT). See [docs/PRIVACY.md](docs/PRIVACY.md), [docs/TERMS.md](docs/TERMS.md), [SECURITY.md](SECURITY.md).

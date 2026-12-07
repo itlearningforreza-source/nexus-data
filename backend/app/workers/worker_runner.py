@@ -6,7 +6,7 @@ import signal
 import sys
 import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from app.core.config import settings
 from app.core.database import init_db, SessionLocal
@@ -144,7 +144,7 @@ def _handle_report_generate(payload: dict) -> dict:
         f"<tr><th>Columns</th><td>{len(summary['columns'])}</td></tr></table>",
     ]
     path, fname = export_service.report_export_html(
-        {"name": summary["name"], "generated_at": datetime.utcnow().isoformat()},
+        {"name": summary["name"], "generated_at": datetime.now(timezone.utc).replace(tzinfo=None).isoformat()},
         sections_html, user_id=_uid,
     )
     return {"report_file": fname, "report_path": str(path), **summary}

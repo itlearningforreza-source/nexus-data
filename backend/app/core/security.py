@@ -5,6 +5,7 @@ import secrets
 import time
 import hmac
 import threading
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -55,7 +56,13 @@ def create_access_token(subject: str | int, extra: dict[str, Any] | None = None)
 
 
 def is_token_revoked(token: str) -> bool:
-    """Check the server-side revocation set (logout invalidation)."""
+    """Check the server-side revocation set (logout invalidation).
+
+    NOTE: This checks only the in-memory single-`jti` revocation set (per-process).
+    Persistent invalidation is handled separately by `token_version` (DB) in
+    `app.api.deps.get_current_user` / `get_optional_user`, which rejects tokens
+    whose embedded `tv` no longer matches `User.token_version`. See revoke_token.
+    """
     payload = decode_token(token)
     if not payload:
         return True
@@ -64,17 +71,27 @@ def is_token_revoked(token: str) -> bool:
 
 
 def revoke_token(token: str) -> None:
-    """Revoke a token immediately (logout)."""
+    """Revoke a token immediately (logout).
+
+    Adds the `jti` to the in-memory revocation set. For persistent invalidation
+    across restarts/workers, callers should also bump `User.token_version` in the
+    DB (done in `app.api.endpoints.auth.logout` / `change_password`).
+
+    `_revoked_tokens` is a bounded OrderedDict evicting the OLDEST revoked `jti`
+    (insertion order), NOT arbitrary `set.pop()`, so a still-revoked token is not
+    accidentally un-revoked.
+    """
     payload = decode_token(token)
     jti = (payload or {}).get("jti")
     if jti:
         with _revoked_lock:
-            _revoked_tokens.add(jti)
-            if len(_revoked_tokens) > 10_000:
-                _revoked_tokens.pop()
+            _revoked_tokens[jti] = None
+            _revoked_tokens.move_to_end(jti)
+            while len(_revoked_tokens) > 10_000:
+                _revoked_tokens.popitem(last=False)
 
 
-_revoked_tokens: set[str] = set()
+_revoked_tokens: "OrderedDict[str, None]" = OrderedDict()
 _revoked_lock = threading.Lock()
 
 
@@ -192,5 +209,5 @@ def audit_log_entry(user_id: int | None, org_id: int | None, action: str,
         "resource": resource,
         "resource_id": str(resource_id) if resource_id is not None else None,
         "detail": detail or {},
-        "created_at": datetime.utcnow(),
+        "created_at": datetime.now(timezone.utc).replace(tzinfo=None),
     }

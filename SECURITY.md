@@ -15,7 +15,7 @@ This document describes the security model of Nexus Data, the security work comp
 | Password hashing | PBKDF2-SHA256, 210k iterations, random 16-byte salt, constant-time comparison (`app/core/security.py`) |
 | Tokens | JWT (HS256, random secret). random `jti` embedded (`secrets.token_urlsafe(16)`); server-side revocation on logout (**in-memory, single-worker**). Access TTL 7 days by default (configurable). |
 | Cookie auth | HttpOnly `nexus_token` cookie (Secure when `COOKIE_SECURE=true`, `SameSite=Lax` by default) for browser sessions; bearer tokens still supported for API clients. |
-| CSRF | Double-submit pattern: signed `nexus_csrf` cookie + `X-CSRF-Token` header required for state-changing requests when an auth cookie is present (`app/main.py`, exempt: login, register, health/ready/live). |
+| CSRF | Double-submit pattern: signed `nexus_csrf` cookie + `X-CSRF-Token` header required for state-changing requests when an auth cookie is present (`backend/main.py`, exempt: login, register, health/ready/live). |
 | Tenant isolation | Projects are owned by users; datasets/queries/analyses/ML models are visible only to owners. Verified by `tests/test_tenant_isolation.py` + `tests/test_formula...`; **strict `owner_id==user_id`, no ownerless; all resources; per-user exports; jobs; AI conversations.** |
 | Rate limiting | Sliding-window limiter on all non-exempt endpoints (Redis-backed in production when `REDIS_URL` set; in-process otherwise). Per-endpoint limits for login/register. |
 | Authorization | Server-side checks on every endpoint via `get_current_user` / `get_dataset_for_user` / `get_project_for_user`. |
@@ -32,7 +32,7 @@ This document describes the security model of Nexus Data, the security work comp
 ## Secrets & configuration
 
 - All secrets come from the environment (`SECRET_KEY`, `JWT_SECRET`, `CSRF_SECRET`); `.env` is **not tracked** (added to `.gitignore`; `git rm --cached .env`).
-- `.env` and `.env.example` contain rotated, strong random secrets; `.env.example` uses `CHANGE_ME` placeholders.
+- `.env.example`/`.env.production.example` contain **only `CHANGE_ME` placeholders**, no secrets; real values live in untracked `.env`. Local `.env` `SECRET_KEY`/`JWT_SECRET`/`CSRF_SECRET` are generated strong random values and **must be rotated**; **no real secrets are committed**. `CSRF_SECRET` is required in production when CSRF is enabled.
 - **Exposure incident:** the previous repository contained `supersecretkey` / `superjwtsecret` in `.env`, `.env.example` and `docker-compose.yml` across all 3 commits in git history. Those values are now revoked/rotated; new secrets were generated and `docker-compose.yml` now uses `${SECRET_KEY}`/`${JWT_SECRET}`. Recommendation: rotate DB passwords (`nexus_password`) and delete any pushed `.env` in the upstream repo; the JWT signing key change invalidates all sessions issued before deployment.
 - Dev: missing `SECRET_KEY`/`JWT_SECRET` are auto-generated for local development; production startup fails closed on missing/weak secrets.
 

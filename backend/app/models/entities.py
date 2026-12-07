@@ -16,12 +16,17 @@ def uuid_str() -> str:
     return uuid.uuid4().hex
 
 
+def _utcnow_naive() -> dt.datetime:
+    """Timezone-aware UTC now, returned as naive UTC for DB storage (replaces datetime.utcnow)."""
+    return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+
+
 class TimestampMixin:
     created_at: Mapped[dt.datetime] = mapped_column(
-        DateTime, default=dt.datetime.utcnow, index=True
+        DateTime, default=_utcnow_naive, index=True
     )
     updated_at: Mapped[dt.datetime] = mapped_column(
-        DateTime, default=dt.datetime.utcnow, onupdate=dt.datetime.utcnow
+        DateTime, default=_utcnow_naive, onupdate=_utcnow_naive
     )
 
 
@@ -71,6 +76,10 @@ class User(Base, TimestampMixin):
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False)
     avatar_color: Mapped[str] = mapped_column(String(20), default="#0A84FF")
     last_login: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    # Session/token version: bumped on password change / logout-all to invalidate
+    # all previously issued JWTs. Persisted so revocation survives restart and
+    # works across workers (not just in-memory). Default 0 for backward compat.
+    token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
 
     organizations = relationship("OrganizationUser", back_populates="user", cascade="all, delete-orphan")
 
@@ -335,7 +344,7 @@ class AuditLog(Base):
     resource: Mapped[str] = mapped_column(String(100))
     resource_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
-    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow, index=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=_utcnow_naive, index=True)
 
 
 class JobStatus(str, enum.Enum):
@@ -380,8 +389,8 @@ class Job(Base):
     resource_cpu_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
     cancel_requested: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
-    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow, index=True)
-    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow, onupdate=dt.datetime.utcnow)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=_utcnow_naive, index=True)
+    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=_utcnow_naive, onupdate=_utcnow_naive)
 
     __table_args__ = (
         Index("ix_jobs_status_priority_created", "status", "priority", "created_at"),
@@ -396,7 +405,7 @@ class Favorite(Base):
     user_id: Mapped[int] = mapped_column(Integer)  # indexed by ix_favorites_user_id in __table_args__
     resource_type: Mapped[str] = mapped_column(String(30))
     resource_id: Mapped[str] = mapped_column(String(64))
-    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=_utcnow_naive)
 
     __table_args__ = (
         Index("ix_favorites_user_id", "user_id"),

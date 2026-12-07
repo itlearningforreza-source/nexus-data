@@ -31,7 +31,7 @@ Priorities are derived from the mission (students/researchers first, reliable ba
 
 ## Not planned (avoid scope creep)
 
-- Full Excel compatibility (behavioral differences documented in `docs/SPREADSHEET_LIMITS.md` when written).
+- Full Excel compatibility (behavioral differences documented in `docs/SPREADSHEET_LIMITS.md`).
 - Real-time collaboration.
 - Public SaaS deployment (local-first focus).
 

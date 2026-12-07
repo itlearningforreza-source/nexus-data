@@ -34,6 +34,9 @@ def get_current_user(
     user = db.query(User).filter(User.id == user_id).first()
     if not user or not user.is_active:
         raise AuthError("Account is inactive or not found.")
+    # Persistent revocation: token's embedded `tv` must match current token_version.
+    if int(payload.get("tv", 0) or 0) != int(getattr(user, "token_version", 0) or 0):
+        raise AuthError("Invalid, expired, or revoked token.")
     return user
 
 
@@ -64,4 +67,9 @@ def get_optional_user(
         user_id = int(payload.get("sub"))
     except (TypeError, ValueError):
         return None
-    return db.query(User).filter(User.id == user_id).first()
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        return None
+    if int(payload.get("tv", 0) or 0) != int(getattr(user, "token_version", 0) or 0):
+        return None
+    return user

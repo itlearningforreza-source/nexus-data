@@ -1,0 +1,5 @@
+# Development & CI-only tools. NOT installed in the production image.
+-r requirements.txt
+pytest>=8.0
+httpx>=0.27
+pip-audit>=2.7

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends
@@ -134,7 +135,7 @@ def _j(j) -> dict:
 # ── Meta / Health ─────────────────────────────────────────────────────────
 @router.get("/health")
 def health():
-    return {"status": "ok", "app": "nexus-data", "time": __import__("datetime").datetime.utcnow().isoformat() + "Z"}
+    return {"status": "ok", "app": "nexus-data", "time": datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + "Z"}
 
 
 @router.get("/ready")

@@ -29,7 +29,7 @@ projects; CSV upload; profile/quality; ttest; descriptive; linear regression; ch
 - **No committed secrets**; `.gitignore`; prod `SECRET_KEY`/`JWT_SECRET`/`CSRF_SECRET` ≥32 + `COOKIE_SECURE` + `ENV=production`+`DEBUG=false` + `CORS` + no `*`; `scripts/rotate_secrets.sh`. **Rotated local `.env`.** **`.env` in nexus-data git history (commit `97f961d`) had `supersecretkey`/`superjwtsecret`/`nexus_password` → ROTATE; history not rewritten.** Parent `generate_nexus_data.py` (other repo) would recreate hardcoded secrets.
 - **No `eval`/`exec`.** Formula AST; `safe_arithmetic`; read-only SQL + no file-IO + `enable_external_access=false` + limits. 
 - Upload allowlist+size+empty+signature+**XLSX decompression-bomb**+safe name+uuid+no exec+parse cleanup. **CSV/Excel injection** + **HTML escape** + `iframe sandbox` + per-user exports + `Path.name` + no path traversal. 
-- **Notebook execution DISABLED by default** (`NOTEBOOK_EXECUTION_ENABLED=false`); restricted subprocess **not a hard boundary**; no API bypass; UI hides; see `docs/SECURITY.md`. 
+- **Notebook execution DISABLED by default** (`NOTEBOOK_EXECUTION_ENABLED=false`); restricted subprocess **not a hard boundary**; no API bypass; UI hides; see `SECURITY.md`.
 - `pip-audit` clean; base images pinned; non-root; no `latest`; **single-worker**; no secret scan committed beyond CI doc. 
 
 ## Data integrity

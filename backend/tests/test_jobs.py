@@ -1,7 +1,7 @@
 """Job lifecycle tests: claiming, retries, timeouts, cancellation, recovery."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -70,7 +70,7 @@ def test_claim_respects_priority_order(db):
 
 def test_claim_respects_scheduled_at(db):
     job = _create(db)
-    job.scheduled_at = datetime.utcnow() + timedelta(hours=1)
+    job.scheduled_at = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=1)
     db.commit()
     assert claim_next_job(db, "w", 1) == []
 
@@ -179,7 +179,7 @@ def test_request_cancel(db):
 def test_enforce_job_timeouts_marks_expired_running_job_timed_out(db):
     job = _create(db, metadata=JobMetadata(timeout=60.0))
     claim_next_job(db, "w", 1)
-    job.started_at = datetime.utcnow() - timedelta(seconds=120)
+    job.started_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=120)
     db.commit()
     assert enforce_job_timeouts(db) == 1
     # A job exceeding its timeout is TIMED_OUT, distinct from FAILED.
@@ -190,7 +190,7 @@ def test_enforce_job_timeouts_marks_expired_running_job_timed_out(db):
 def test_enforce_job_timeouts_keeps_fresh_job(db):
     job = _create(db, metadata=JobMetadata(timeout=3600.0))
     claim_next_job(db, "w", 1)
-    job.started_at = datetime.utcnow() - timedelta(seconds=10)
+    job.started_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=10)
     db.commit()
     assert enforce_job_timeouts(db) == 0
     assert job.status == JobStatus.RUNNING
@@ -200,7 +200,7 @@ def test_recover_abandoned_jobs_requeues_stale_running(db):
     job = _create(db)
     job.status = JobStatus.RUNNING
     job.worker_id = "dead-worker"
-    job.started_at = datetime.utcnow() - timedelta(hours=2)
+    job.started_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=2)
     db.commit()
     assert recover_abandoned_jobs(db) == 1
     assert job.status == JobStatus.QUEUED
@@ -211,7 +211,7 @@ def test_recover_abandoned_jobs_keeps_fresh_running(db):
     job = _create(db)
     job.status = JobStatus.RUNNING
     job.worker_id = "live-worker"
-    job.started_at = datetime.utcnow() - timedelta(minutes=1)
+    job.started_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=1)
     db.commit()
     assert recover_abandoned_jobs(db) == 0
     assert job.status == JobStatus.RUNNING
@@ -221,7 +221,7 @@ def test_recover_abandoned_jobs_keeps_fresh_running(db):
 def test_list_failed_jobs_and_retry(db):
     job = _create(db, metadata=JobMetadata(max_retries=0))
     job.status = JobStatus.FAILED
-    job.completed_at = datetime.utcnow()
+    job.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
     db.commit()
 
     failed = list_failed_jobs(db)
@@ -242,7 +242,7 @@ def test_get_job_status_includes_cancel_requested(db):
 
 # ── Idempotency ─────────────────────────────────────────────────────────────
 def test_idempotency_key_returns_same_job(db):
-    key = f"idem-{datetime.utcnow().isoformat()}-{id(object())}"
+    key = f"idem-{datetime.now(timezone.utc).replace(tzinfo=None).isoformat()}-{id(object())}"
     j1 = _create(db, metadata=JobMetadata(idempotency_key=key))
     j2 = _create(db, metadata=JobMetadata(idempotency_key=key))
     assert j1.id == j2.id
